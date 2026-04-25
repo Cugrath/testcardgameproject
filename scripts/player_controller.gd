@@ -52,17 +52,33 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 
 
+const TRACER_SCRIPT := preload("res://scripts/tracer.gd")
+const PLAYER_TRACER_COLOR := Color(1.0, 0.95, 0.3)
+
+
 func _shoot() -> void:
 	var space := get_world_3d().direct_space_state
-	var from := camera.global_position
-	var to := from + -camera.global_transform.basis.z * 100.0
-	var query := PhysicsRayQueryParameters3D.create(from, to)
+	var aim_from := camera.global_position
+	var aim_to := aim_from + -camera.global_transform.basis.z * 100.0
+	var query := PhysicsRayQueryParameters3D.create(aim_from, aim_to)
 	query.exclude = [self]
 	var result := space.intersect_ray(query)
+	var hit_point := aim_to
 	if result and result.has("collider"):
+		hit_point = result.position
 		var hit = result.collider
 		if hit.has_method("take_damage"):
 			hit.take_damage(damage_per_shot)
+	# Tracer starts slightly forward of camera so it isn't clipped by near plane.
+	var tracer_from := aim_from + -camera.global_transform.basis.z * 0.3
+	_spawn_tracer(tracer_from, hit_point, PLAYER_TRACER_COLOR)
+
+
+func _spawn_tracer(from: Vector3, to: Vector3, color: Color) -> void:
+	var tracer := Node3D.new()
+	tracer.set_script(TRACER_SCRIPT)
+	get_parent().add_child(tracer)
+	tracer.setup(from, to, color)
 
 
 func take_damage(amount: int) -> void:

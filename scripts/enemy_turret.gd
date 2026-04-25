@@ -40,6 +40,10 @@ func _physics_process(delta: float) -> void:
 		_try_shoot_player()
 
 
+const TRACER_SCRIPT := preload("res://scripts/tracer.gd")
+const TURRET_TRACER_COLOR := Color(1.0, 0.2, 0.2)
+
+
 func _try_shoot_player() -> void:
 	if _player == null:
 		return
@@ -51,8 +55,19 @@ func _try_shoot_player() -> void:
 	var query := PhysicsRayQueryParameters3D.create(from, to)
 	query.exclude = [self]
 	var result := space.intersect_ray(query)
-	if result and result.has("collider") and result.collider == _player:
-		_player.take_damage(damage)
+	var hit_point := to
+	if result and result.has("collider"):
+		hit_point = result.position
+		if result.collider == _player:
+			_player.take_damage(damage)
+	_spawn_tracer(from, hit_point, TURRET_TRACER_COLOR)
+
+
+func _spawn_tracer(from: Vector3, to: Vector3, color: Color) -> void:
+	var tracer := Node3D.new()
+	tracer.set_script(TRACER_SCRIPT)
+	get_parent().add_child(tracer)
+	tracer.setup(from, to, color)
 
 
 func take_damage(amount: int) -> void:
