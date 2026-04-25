@@ -1,0 +1,39 @@
+[gd_scene format=3 uid="uid://ds37knvtgc65l"]
+
+[ext_resource type="Script" uid="uid://bxtwl35j10ppv" path="res://scripts/enemy_turret.gd" id="1_tqkpp"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_o7lba"]
+size = Vector3(1.2, 1.8, 1.2)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_7yusb"]
+albedo_color = Color(0.8, 0.2, 0.2, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_4d76r"]
+size = Vector3(1.2, 1.8, 1.2)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6yu5h"]
+albedo_color = Color(1, 0.9, 0.1, 1)
+emission_enabled = true
+emission = Color(1, 0.9, 0.1, 1)
+emission_energy_multiplier = 2.0
+
+[sub_resource type="SphereMesh" id="SphereMesh_trou3"]
+radius = 0.18
+height = 0.36
+
+[node name="EnemyTurret" type="StaticBody3D" unique_id=493964991]
+script = ExtResource("1_tqkpp")
+
+[node name="Collision" type="CollisionShape3D" parent="." unique_id=95388241]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("BoxShape3D_o7lba")
+
+[node name="BodyMesh" type="MeshInstance3D" parent="." unique_id=424305162]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+material_override = SubResource("StandardMaterial3D_7yusb")
+mesh = SubResource("BoxMesh_4d76r")
+
+[node name="Eye" type="MeshInstance3D" parent="." unique_id=976894260]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, -0.65)
+material_override = SubResource("StandardMaterial3D_6yu5h")
+mesh = SubResource("SphereMesh_trou3")

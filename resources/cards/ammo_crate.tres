@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"ammo_crate"
+display_name = "Resupply"
+description = "Drops two ammo crates."
+cost = 2
+effect_type = 4
+effect_amount = 2

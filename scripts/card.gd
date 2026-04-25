@@ -1,0 +1,71 @@
+class_name CardView
+extends PanelContainer
+
+@onready var cost_label: Label = $Margin/Body/Header/CostLabel
+@onready var title_label: Label = $Margin/Body/Header/TitleLabel
+@onready var art_rect: TextureRect = $Margin/Body/ArtRect
+@onready var art_placeholder: ColorRect = $Margin/Body/ArtRect/Placeholder
+@onready var effect_label_node: Label = $Margin/Body/EffectLabel
+@onready var desc_label: Label = $Margin/Body/DescLabel
+
+var card_data: CardData
+var hand_index: int = -1
+var playable: bool = true:
+	set(value):
+		playable = value
+		modulate = Color(1, 1, 1, 1) if value else Color(0.5, 0.5, 0.5, 1)
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_refresh()
+
+
+func set_card(data: CardData, idx: int) -> void:
+	card_data = data
+	hand_index = idx
+	if is_node_ready():
+		_refresh()
+
+
+func _refresh() -> void:
+	if card_data == null:
+		return
+	cost_label.text = str(card_data.cost)
+	title_label.text = card_data.display_name
+	effect_label_node.text = "%s x%d" % [card_data.effect_label(), card_data.effect_amount]
+	desc_label.text = card_data.description
+	if card_data.art != null:
+		art_rect.texture = card_data.art
+		art_placeholder.visible = false
+	else:
+		art_rect.texture = null
+		art_placeholder.visible = true
+
+
+func _get_drag_data(_at_position: Vector2) -> Variant:
+	if not playable or card_data == null:
+		return null
+	var preview := _make_drag_preview()
+	set_drag_preview(preview)
+	modulate = Color(1, 1, 1, 0.3)
+	return {"hand_index": hand_index, "card_id": card_data.id}
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_END:
+		modulate = Color(1, 1, 1, 1) if playable else Color(0.5, 0.5, 0.5, 1)
+
+
+func _make_drag_preview() -> Control:
+	var preview := PanelContainer.new()
+	preview.custom_minimum_size = size
+	var label := Label.new()
+	label.text = "%s\n(cost %d)" % [card_data.display_name, card_data.cost]
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.anchor_right = 1.0
+	label.anchor_bottom = 1.0
+	preview.add_child(label)
+	preview.modulate = Color(1, 1, 1, 0.85)
+	return preview

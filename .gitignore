@@ -1,0 +1,17 @@
+# Godot
+.godot/
+*.uid
+export_presets.cfg
+
+# OS
+.DS_Store
+Thumbs.db
+
+# VS Code
+.vscode/
+
+# Claude Code (personal/local overrides)
+.claude/settings.local.json
+
+# QA / playtest screenshots (runtime artifacts)
+screenshots/

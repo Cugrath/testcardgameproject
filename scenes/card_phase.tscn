@@ -1,0 +1,106 @@
+[gd_scene format=3 uid="uid://dagqttubqhiml"]
+
+[ext_resource type="Script" uid="uid://b5bqtwi1ta47v" path="res://scripts/card_phase.gd" id="1_miflk"]
+[ext_resource type="Script" path="res://scripts/play_zone.gd" id="2_bsggt"]
+
+[node name="CardPhase" type="Control" unique_id=1357813092]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_miflk")
+
+[node name="Background" type="ColorRect" parent="." unique_id=1318040378]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.08, 0.08, 0.12, 1)
+
+[node name="Layout" type="VBoxContainer" parent="." unique_id=579206497]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = -16.0
+theme_override_constants/separation = 12
+
+[node name="TopBar" type="HBoxContainer" parent="Layout" unique_id=1612460691]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="EnergyLabel" type="Label" parent="Layout/TopBar" unique_id=2111820914]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "EnergyLabel"
+
+[node name="DeckLabel" type="Label" parent="Layout/TopBar" unique_id=51888001]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "DeckLabel"
+
+[node name="DiscardLabel" type="Label" parent="Layout/TopBar" unique_id=1201260821]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "DiscardLabel"
+
+[node name="QueueLabel" type="Label" parent="Layout/TopBar" unique_id=568971472]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "QueueLabel"
+
+[node name="PlayZone" type="PanelContainer" parent="Layout" unique_id=1140202771]
+layout_mode = 2
+size_flags_vertical = 3
+script = ExtResource("2_bsggt")
+
+[node name="Inner" type="VBoxContainer" parent="Layout/PlayZone" unique_id=1528495490]
+layout_mode = 2
+alignment = 1
+
+[node name="Label" type="Label" parent="Layout/PlayZone/Inner" unique_id=373129190]
+modulate = Color(0.6, 0.7, 0.9, 0.8)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Drag cards here to play"
+horizontal_alignment = 1
+
+[node name="PreviewPanel" type="PanelContainer" parent="Layout/PlayZone/Inner" unique_id=173987865]
+layout_mode = 2
+size_flags_horizontal = 4
+size_flags_vertical = 3
+
+[node name="@MarginContainer@19324" type="MarginContainer" parent="Layout/PlayZone/Inner/PreviewPanel" unique_id=798895611]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="Grid" type="GridContainer" parent="Layout/PlayZone/Inner/PreviewPanel" unique_id=268357326]
+layout_mode = 2
+theme_override_constants/h_separation = 4
+theme_override_constants/v_separation = 4
+columns = 5
+
+[node name="HandPanel" type="PanelContainer" parent="Layout" unique_id=1049992473]
+custom_minimum_size = Vector2(0, 220)
+layout_mode = 2
+
+[node name="HandContainer" type="HBoxContainer" parent="Layout/HandPanel" unique_id=309802924]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="BottomBar" type="HBoxContainer" parent="Layout" unique_id=1990700951]
+layout_mode = 2
+alignment = 2
+
+[node name="StartFightButton" type="Button" parent="Layout/BottomBar" unique_id=1627481251]
+custom_minimum_size = Vector2(160, 48)
+layout_mode = 2
+text = "Start Fight ->"

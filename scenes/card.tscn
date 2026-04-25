@@ -1,0 +1,59 @@
+[gd_scene format=3 uid="uid://xko84sjbnaa1"]
+
+[ext_resource type="Script" uid="uid://bx5j45q8b1cq6" path="res://scripts/card.gd" id="1_d81rb"]
+
+[node name="Card" type="PanelContainer" unique_id=785554595]
+custom_minimum_size = Vector2(140, 200)
+script = ExtResource("1_d81rb")
+
+[node name="Margin" type="MarginContainer" parent="." unique_id=2135636369]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="Body" type="VBoxContainer" parent="Margin" unique_id=145381035]
+layout_mode = 2
+
+[node name="Header" type="HBoxContainer" parent="Margin/Body" unique_id=1126338295]
+layout_mode = 2
+
+[node name="CostLabel" type="Label" parent="Margin/Body/Header" unique_id=1523947262]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "0"
+
+[node name="TitleLabel" type="Label" parent="Margin/Body/Header" unique_id=320871424]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Card"
+horizontal_alignment = 1
+clip_text = true
+
+[node name="ArtRect" type="TextureRect" parent="Margin/Body" unique_id=334117777]
+custom_minimum_size = Vector2(0, 80)
+layout_mode = 2
+size_flags_vertical = 3
+expand_mode = 1
+
+[node name="Placeholder" type="ColorRect" parent="Margin/Body/ArtRect" unique_id=125175957]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.18, 0.18, 0.22, 1)
+
+[node name="EffectLabel" type="Label" parent="Margin/Body" unique_id=1522134277]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Effect"
+horizontal_alignment = 1
+
+[node name="DescLabel" type="Label" parent="Margin/Body" unique_id=1426971897]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Description"
+horizontal_alignment = 1
+autowrap_mode = 3

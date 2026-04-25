@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://bpjbiyg6c1y6j"]
+
+[ext_resource type="Script" uid="uid://b7m3ufv2dc0rl" path="res://scripts/main.gd" id="1_o5qli"]
+
+[node name="Main" type="Node" unique_id=1026948167]
+script = ExtResource("1_o5qli")
+
+[node name="PhaseRoot" type="Node" parent="." unique_id=366796493]
