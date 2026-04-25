@@ -29,7 +29,7 @@ text = "0"
 [node name="TitleLabel" type="Label" parent="Margin/Body/Header" unique_id=320871424]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 11
 text = "Card"
 clip_text = true
 text_overrun_behavior = 3
