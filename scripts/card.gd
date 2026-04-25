@@ -18,7 +18,15 @@ var playable: bool = true:
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_disable_child_mouse_input(self)
 	_refresh()
+
+
+func _disable_child_mouse_input(node: Node) -> void:
+	for child in node.get_children():
+		if child is Control:
+			(child as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_disable_child_mouse_input(child)
 
 
 func set_card(data: CardData, idx: int) -> void:

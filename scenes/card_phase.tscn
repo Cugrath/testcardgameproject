@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://dagqttubqhiml"]
 
 [ext_resource type="Script" uid="uid://b5bqtwi1ta47v" path="res://scripts/card_phase.gd" id="1_miflk"]
-[ext_resource type="Script" path="res://scripts/play_zone.gd" id="2_bsggt"]
+[ext_resource type="Script" uid="uid://bbmucamq3yanp" path="res://scripts/play_zone.gd" id="2_bsggt"]
 
 [node name="CardPhase" type="Control" unique_id=1357813092]
 layout_mode = 3
@@ -69,19 +69,22 @@ theme_override_font_sizes/font_size = 14
 text = "Drag cards here to play"
 horizontal_alignment = 1
 
-[node name="PreviewPanel" type="PanelContainer" parent="Layout/PlayZone/Inner" unique_id=173987865]
+[node name="PreviewAspect" type="AspectRatioContainer" parent="Layout/PlayZone/Inner" unique_id=2017965784]
 layout_mode = 2
-size_flags_horizontal = 4
+size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="@MarginContainer@19324" type="MarginContainer" parent="Layout/PlayZone/Inner/PreviewPanel" unique_id=798895611]
+[node name="PreviewPanel" type="PanelContainer" parent="Layout/PlayZone/Inner/PreviewAspect" unique_id=173987865]
+layout_mode = 2
+
+[node name="@MarginContainer@19324" type="MarginContainer" parent="Layout/PlayZone/Inner/PreviewAspect/PreviewPanel" unique_id=798895611]
 layout_mode = 2
 theme_override_constants/margin_left = 8
 theme_override_constants/margin_top = 8
 theme_override_constants/margin_right = 8
 theme_override_constants/margin_bottom = 8
 
-[node name="Grid" type="GridContainer" parent="Layout/PlayZone/Inner/PreviewPanel" unique_id=268357326]
+[node name="Grid" type="GridContainer" parent="Layout/PlayZone/Inner/PreviewAspect/PreviewPanel" unique_id=268357326]
 layout_mode = 2
 theme_override_constants/h_separation = 4
 theme_override_constants/v_separation = 4

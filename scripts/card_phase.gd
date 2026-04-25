@@ -7,7 +7,7 @@ const GRID_SIZE: int = 5
 @onready var deck_label: Label = $Layout/TopBar/DeckLabel
 @onready var discard_label: Label = $Layout/TopBar/DiscardLabel
 @onready var queue_label: Label = $Layout/TopBar/QueueLabel
-@onready var grid: GridContainer = $Layout/PlayZone/Inner/PreviewPanel/Grid
+@onready var grid: GridContainer = $Layout/PlayZone/Inner/PreviewAspect/PreviewPanel/Grid
 @onready var hand_container: HBoxContainer = $Layout/HandPanel/HandContainer
 @onready var start_fight_button: Button = $Layout/BottomBar/StartFightButton
 
