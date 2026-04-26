@@ -4,7 +4,7 @@ extends CharacterBody3D
 signal died
 signal hp_changed(hp: int, max_hp: int)
 
-@export var speed: float = 6.0
+@export var speed: float = 8.0
 @export var jump_velocity: float = 7.0
 @export var gravity: float = 22.0
 @export var mouse_sensitivity: float = 0.003

@@ -127,7 +127,7 @@ func _spawn_player() -> void:
 		var to_target := _cell_to_world(room.enemy_spawn_cell) - _player.position
 		to_target.y = 0
 		if to_target.length_squared() > 0.0001:
-			_player.rotation.y = atan2(to_target.x, -to_target.z)
+			_player.rotation.y = atan2(-to_target.x, -to_target.z)
 	spawn_root.add_child(_player)
 	_player.died.connect(_on_player_died)
 

@@ -1,29 +1,35 @@
 extends Node3D
 
-const LIFETIME: float = 0.08
-const THICKNESS: float = 0.04
+const LIFETIME_DEFAULT: float = 0.08
+const THICKNESS_DEFAULT: float = 0.04
+const ENERGY_DEFAULT: float = 4.0
 
 var _elapsed: float = 0.0
+var _lifetime: float = LIFETIME_DEFAULT
+var _start_energy: float = ENERGY_DEFAULT
 var _material: StandardMaterial3D
 
 
-func setup(from: Vector3, to: Vector3, color: Color) -> void:
+func setup(from: Vector3, to: Vector3, color: Color, thickness: float = THICKNESS_DEFAULT, lifetime: float = LIFETIME_DEFAULT, energy: float = ENERGY_DEFAULT) -> void:
 	var diff := to - from
 	var distance := diff.length()
 	if distance < 0.01:
 		queue_free()
 		return
 
+	_lifetime = lifetime
+	_start_energy = energy
+
 	var mesh_inst := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(THICKNESS, THICKNESS, distance)
+	box.size = Vector3(thickness, thickness, distance)
 	mesh_inst.mesh = box
 
 	_material = StandardMaterial3D.new()
 	_material.albedo_color = color
 	_material.emission_enabled = true
 	_material.emission = color
-	_material.emission_energy_multiplier = 4.0
+	_material.emission_energy_multiplier = _start_energy
 	_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mesh_inst.material_override = _material
@@ -37,12 +43,12 @@ func setup(from: Vector3, to: Vector3, color: Color) -> void:
 
 func _process(delta: float) -> void:
 	_elapsed += delta
-	if _elapsed >= LIFETIME:
+	if _elapsed >= _lifetime:
 		queue_free()
 		return
 	if _material:
-		var t := _elapsed / LIFETIME
+		var t := _elapsed / _lifetime
 		var c := _material.albedo_color
 		c.a = 1.0 - t
 		_material.albedo_color = c
-		_material.emission_energy_multiplier = 4.0 * (1.0 - t)
+		_material.emission_energy_multiplier = _start_energy * (1.0 - t)

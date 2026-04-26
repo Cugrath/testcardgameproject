@@ -46,8 +46,8 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 | `scripts/play_zone.gd` | Background panel only — no drop logic. Drops land on `GridCell` instances. |
 | `scripts/fight_phase.gd` | Fight-phase controller. Builds floor + walls procedurally from `GameState.current_room` (one floor tile per valid cell, one wall segment per boundary edge with an invalid neighbor). `CELL_SIZE = 2.0`, arena = 30×30 max. Spawns player at `room.player_spawn_cell`, enemy at `room.enemy_spawn_cell`, faces player at the enemy via atan2. |
 | `scripts/player_controller.gd` | `PlayerController` (`CharacterBody3D`). WASD + mouse look + Esc toggle + jump + LMB hitscan. Spawns yellow tracer. `damage_per_shot=20`, `max_hp=100`. |
-| `scripts/enemy_turret.gd` | `EnemyTurret` (`StaticBody3D`). Faces player, hitscans every `fire_interval` (1.5s default), spawns red tracer ending at first hit (so cover blocks visibly). `max_hp=50`, `damage=12`, `sight_range=30`. |
-| `scripts/tracer.gd` | Hitscan visual. Thin emissive box mesh between two world points, fades over `LIFETIME=0.08`. Player tracer: `Color(1.0, 0.95, 0.3)` (yellow). Turret tracer: `Color(1.0, 0.2, 0.2)` (red). |
+| `scripts/enemy_turret.gd` | `EnemyTurret` (`StaticBody3D`). State machine COOLDOWN(0.5s) → CHARGING(1.5s with thin warning beam) → fire damaging shot in current aim direction → COOLDOWN. Yaw lerps toward player at `aim_speed=1.5 rad/s` so dodging sideways outpaces the track. Damage roll uses turret's current facing at fire time, so cover or dodging during the charge actually saves the player. `max_hp=50`, `damage=12`, `sight_range=30`. |
+| `scripts/tracer.gd` | Hitscan visual. Box mesh between two world points, fades over `lifetime` (default 0.08). `setup(from, to, color, thickness?, lifetime?, energy?)` — defaults match the original thin player tracer. Turret damaging shot uses thicker (0.25), longer (0.25s), brighter (energy 6) variant. |
 | `scripts/jump_pad.gd` | Area3D, sets `body.velocity.y = 14` on entry. |
 | `scripts/health_pack.gd` | Area3D, calls `body.heal(30)` then `queue_free()`. |
 
@@ -73,11 +73,23 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 - **Tracer visual was test-bumped to 0.5s during dev** — has been **reverted to 0.08s** as of this session end. Don't bump it for "verification" — capture frames at high rate or use a separate test.
 - **Owner-tree timing trap (already fixed, but watch for it):** When building a scene via `execute_editor_script`, you must `add_child` a parent BEFORE setting `owner = ed` on its descendants. Setting owner first silently fails to pack children. This bit us when the player fell to y=-8638 because a missing collision wasn't packed.
 - **Player default forward is -Z**, but turret is at +Z. `_spawn_player()` sets `_player.rotation.y = PI` so player faces enemy.
+- **Yaw-from-direction formula:** Default Node3D forward is `(0, 0, -1)`. After yaw θ around Y, forward becomes `(-sin θ, 0, -cos θ)`. To face a target with delta `(dx, _, dz)`, use `atan2(-dx, -dz)` — *not* `atan2(dx, -dz)` (sign error on x flips left/right). Both `enemy_turret.gd._aim_at_player` and `fight_phase.gd._spawn_player` had this bug; both fixed. Verified with simulated player positions in all four cardinal directions.
 - **`mouse_filter = STOP` on root + recursive `IGNORE` on descendants** is the load-bearing pattern that makes the whole card area draggable. Don't blindly add Control children without applying the same pattern.
 
 ## Pending / not yet done
 
-- Targeted card placement (session 1) and 15×15 grid + variable rooms (session 2) are both uncommitted as of session end.
+- Telegraphed turret combat + yaw bugfix + dodge tuning (session 3) is uncommitted as of session end. Affects: `scripts/enemy_turret.gd`, `scripts/tracer.gd`, `scripts/fight_phase.gd`, `scripts/player_controller.gd`, `CLAUDE.md`.
+
+## Telegraphed turret combat (session 2026-04-25, third pass)
+
+- Two-state turret loop: `COOLDOWN` (0.5s breather) → `CHARGING` (1.5s charge with thin warning beam) → fire. Charge time exposed as `charge_time` export so it can be tuned.
+- Aim is a clamped yaw lerp around Y at `aim_speed = 0.5 rad/s` (~29°/s). Player at `speed = 8` m/s (bumped from 6) outpaces tracking at typical 6-10m engagement ranges (verified by sim: 1.5s sidestep at 10m → 7° off-aim ≈ 2m miss; at 6m → 20° off-aim ≈ 5m miss). Aim damping persists through both states.
+- Damage check at fire time uses a raycast along the turret's *current* forward (`-global_transform.basis.z`), not the player's position. Cover during charge blocks the ray; out-running the aim makes the shot miss visually too. Visual ray excludes the player so the beam continues past them and ends on the wall behind, which keeps the player camera from being engulfed by the beam volume.
+- Warning beam: 0.04-thick box, alpha lerps 0.25→0.65 and emission 0.6→3.0 over the charge so it visibly "powers up". Color `(1.0, 0.3, 0.3)`.
+- Damaging shot: reuses `tracer.gd` with `thickness=0.25, lifetime=0.25s, energy=6.0`. Visually distinct from the player's thin yellow tracer.
+- Helper `EnemyTurret._raycast_aim(exclude_player: bool)` consolidates the two ray variants (visual vs damage).
+- Yaw bug fix: my first pass used `atan2(diff.x, -diff.z)`, which has a sign error on x — the turret rotated the wrong way. Default Node3D forward is `(0, 0, -1)`; after yaw θ, forward is `(-sin θ, 0, -cos θ)`, so the correct formula is `atan2(-diff.x, -diff.z)`. Same bug existed in `fight_phase.gd._spawn_player()` for the player's initial facing (masked by mouse-look). Both fixed and verified by simulating the player at the four cardinal positions.
+- Dodge balance: `player.speed` 6→8, `aim_speed` 1.5→0.5. With the original 1.5 rad/s, perpendicular sidestep was impossible beyond ~4m range; the new pair makes "rush in close + circle strafe" the intended counter to the turret.
 
 ## Variable room shapes (session 2026-04-25, second pass)
 
