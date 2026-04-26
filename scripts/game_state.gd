@@ -40,6 +40,10 @@ var hand: Array[CardData] = []
 var discard_pile: Array[CardData] = []
 var queued_modifiers: Array[Dictionary] = []
 var current_room: RoomShape
+var current_enemy_spawns: Array[Vector2i] = []
+
+const MIN_ENEMIES: int = 1
+const MAX_ENEMIES: int = 3
 
 var _occupied_cells: Array[Vector2i] = []
 var _room_pool: Array[RoomShape] = []
@@ -78,12 +82,31 @@ func _pick_random_room() -> RoomShape:
 	return _room_pool[randi() % _room_pool.size()]
 
 
+func _roll_enemy_spawns(room: RoomShape) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if room == null:
+		return result
+	var pool: Array[Vector2i] = []
+	for c in room.candidate_enemy_spawns():
+		if c != room.player_spawn_cell:
+			pool.append(c)
+	if pool.is_empty():
+		return result
+	pool.shuffle()
+	var count: int = randi_range(MIN_ENEMIES, MAX_ENEMIES)
+	count = mini(count, pool.size())
+	for i in count:
+		result.append(pool[i])
+	return result
+
+
 func start_card_phase() -> void:
 	current_phase = Phase.CARD
 	energy = max_energy
 	queued_modifiers.clear()
 	_occupied_cells.clear()
 	current_room = _pick_random_room()
+	current_enemy_spawns = _roll_enemy_spawns(current_room)
 	_discard_hand()
 	draw_cards(HAND_SIZE)
 	room_changed.emit(current_room)

@@ -23,3 +23,4 @@ layout = "###############
 ###############"
 player_spawn_cell = Vector2i(7, 2)
 enemy_spawn_cell = Vector2i(7, 12)
+enemy_spawn_candidates = Array[Vector2i]([Vector2i(7, 12), Vector2i(3, 11), Vector2i(11, 11), Vector2i(2, 7), Vector2i(12, 7), Vector2i(7, 9), Vector2i(4, 13), Vector2i(10, 13)])

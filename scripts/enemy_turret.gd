@@ -14,7 +14,13 @@ enum State { COOLDOWN, CHARGING }
 @export var sight_range: float = 30.0
 
 const TRACER_SCRIPT := preload("res://scripts/tracer.gd")
+const DAMAGE_NUMBER_SCRIPT := preload("res://scripts/damage_number.gd")
 const TURRET_TRACER_COLOR := Color(1.0, 0.2, 0.2)
+const HIT_FLASH_COLOR := Color(1.0, 1.0, 1.0)
+const HIT_FLASH_TIME: float = 0.12
+const WRECKAGE_COLOR := Color(0.18, 0.18, 0.20)
+const WRECKAGE_EYE_COLOR := Color(0.05, 0.05, 0.05)
+const DAMAGE_NUMBER_HEIGHT: float = 2.4
 const WARN_BEAM_THICK: float = 0.04
 const WARN_BEAM_COLOR := Color(1.0, 0.3, 0.3)
 const WARN_ALPHA_MIN: float = 0.25
@@ -33,16 +39,36 @@ var _state: int = State.COOLDOWN
 var _state_timer: float = 0.0
 var _warning_beam: MeshInstance3D
 var _warning_mat: StandardMaterial3D
+var _body_mesh: MeshInstance3D
+var _eye_mesh: MeshInstance3D
+var _body_base_color: Color = Color(0.8, 0.2, 0.2)
+var _eye_base_color: Color = Color(1.0, 0.9, 0.1)
+var _hit_flash_timer: float = 0.0
 
 
 func _ready() -> void:
 	hp = max_hp
 	_state_timer = fire_interval
 	add_to_group("enemy")
+	_body_mesh = get_node_or_null("BodyMesh") as MeshInstance3D
+	_eye_mesh = get_node_or_null("Eye") as MeshInstance3D
+	if _body_mesh != null:
+		var body_mat := _body_mesh.material_override as StandardMaterial3D
+		if body_mat != null:
+			_body_mesh.material_override = body_mat.duplicate()
+			_body_base_color = (_body_mesh.material_override as StandardMaterial3D).albedo_color
+	if _eye_mesh != null:
+		var eye_mat := _eye_mesh.material_override as StandardMaterial3D
+		if eye_mat != null:
+			_eye_mesh.material_override = eye_mat.duplicate()
+			_eye_base_color = (_eye_mesh.material_override as StandardMaterial3D).albedo_color
 	hp_changed.emit(hp, max_hp)
 
 
 func _physics_process(delta: float) -> void:
+	if _hit_flash_timer > 0.0:
+		_hit_flash_timer -= delta
+		_update_hit_flash()
 	if _dead:
 		return
 	if _player == null or not is_instance_valid(_player):
@@ -131,7 +157,7 @@ func _fire_laser() -> void:
 	var from := _muzzle_pos()
 	var dmg_hit := _raycast_aim(false)
 	if dmg_hit and dmg_hit.has("collider") and dmg_hit.collider == _player and _player.has_method("take_damage"):
-		_player.take_damage(damage)
+		_player.take_damage(damage, global_position)
 	_spawn_shot_beam(from, _visual_endpoint())
 	_clear_warning_beam()
 	_state = State.COOLDOWN
@@ -181,7 +207,48 @@ func take_damage(amount: int) -> void:
 		return
 	hp = max(hp - amount, 0)
 	hp_changed.emit(hp, max_hp)
+	_spawn_damage_number(amount)
+	_hit_flash_timer = HIT_FLASH_TIME
+	_update_hit_flash()
 	if hp <= 0:
 		_dead = true
 		_clear_warning_beam()
+		_become_wreckage()
 		died.emit()
+
+
+func _update_hit_flash() -> void:
+	var t: float = clamp(_hit_flash_timer / HIT_FLASH_TIME, 0.0, 1.0)
+	if _body_mesh != null:
+		var m := _body_mesh.material_override as StandardMaterial3D
+		if m != null:
+			var base: Color = WRECKAGE_COLOR if _dead else _body_base_color
+			m.albedo_color = base.lerp(HIT_FLASH_COLOR, t)
+	if _eye_mesh != null:
+		var em := _eye_mesh.material_override as StandardMaterial3D
+		if em != null:
+			var base_e: Color = WRECKAGE_EYE_COLOR if _dead else _eye_base_color
+			em.albedo_color = base_e.lerp(HIT_FLASH_COLOR, t)
+			em.emission = base_e.lerp(HIT_FLASH_COLOR, t)
+
+
+func _spawn_damage_number(amount: int) -> void:
+	var dn := Node3D.new()
+	dn.set_script(DAMAGE_NUMBER_SCRIPT)
+	get_parent().add_child(dn)
+	dn.setup(amount, global_position + Vector3(0, DAMAGE_NUMBER_HEIGHT, 0))
+
+
+func _become_wreckage() -> void:
+	if _body_mesh != null:
+		var m := _body_mesh.material_override as StandardMaterial3D
+		if m != null:
+			m.albedo_color = WRECKAGE_COLOR
+			m.emission_enabled = false
+		_body_mesh.rotation = Vector3(deg_to_rad(20.0), 0, deg_to_rad(15.0))
+		_body_mesh.position.y = max(0.4, _body_mesh.position.y - 0.3)
+	if _eye_mesh != null:
+		var em := _eye_mesh.material_override as StandardMaterial3D
+		if em != null:
+			em.albedo_color = WRECKAGE_EYE_COLOR
+			em.emission_enabled = false

@@ -19,24 +19,32 @@ const FLOOR_THICK: float = 0.5
 @onready var hp_label: Label = $UI/HpLabel
 @onready var enemy_hp_label: Label = $UI/EnemyHpLabel
 @onready var status_label: Label = $UI/StatusLabel
+@onready var damage_flash: ColorRect = $UI/DamageFlash
+
+const FLASH_PEAK: float = 0.45
+const FLASH_DECAY: float = 2.5
 
 var _arena_root: Node3D
 var _player: PlayerController
-var _enemy: EnemyTurret
+var _enemies: Array[EnemyTurret] = []
 var _ended: bool = false
 
 
 func _ready() -> void:
 	_build_arena()
 	_spawn_player()
-	_spawn_enemy()
+	_spawn_enemies()
 	_spawn_modifiers()
 	_refresh_ui()
-	status_label.text = "Kill the turret. WASD move, Space jump, LMB shoot, Esc release mouse."
+	status_label.text = "Kill all turrets. WASD move, Space jump, LMB shoot, Esc release mouse."
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	_refresh_ui()
+	if damage_flash != null and damage_flash.color.a > 0.0:
+		var c := damage_flash.color
+		c.a = max(c.a - FLASH_DECAY * delta, 0.0)
+		damage_flash.color = c
 
 
 func _build_arena() -> void:
@@ -123,22 +131,45 @@ func _spawn_player() -> void:
 	var room: RoomShape = GameState.current_room
 	var spawn_cell: Vector2i = room.player_spawn_cell if room != null else Vector2i(int(GRID_W / 2.0), 2)
 	_player.position = _cell_to_world(spawn_cell) + Vector3(0, 1.0, 0)
-	if room != null:
-		var to_target := _cell_to_world(room.enemy_spawn_cell) - _player.position
-		to_target.y = 0
-		if to_target.length_squared() > 0.0001:
-			_player.rotation.y = atan2(-to_target.x, -to_target.z)
+	var face_cell: Vector2i = _player_facing_cell(room)
+	var to_target := _cell_to_world(face_cell) - _player.position
+	to_target.y = 0
+	if to_target.length_squared() > 0.0001:
+		_player.rotation.y = atan2(-to_target.x, -to_target.z)
 	spawn_root.add_child(_player)
 	_player.died.connect(_on_player_died)
+	_player.damaged.connect(_on_player_damaged)
 
 
-func _spawn_enemy() -> void:
-	_enemy = ENEMY_SCENE.instantiate()
+func _on_player_damaged(_amount: int, _source_pos: Vector3) -> void:
+	if damage_flash == null:
+		return
+	var c := damage_flash.color
+	c.a = FLASH_PEAK
+	damage_flash.color = c
+
+
+func _player_facing_cell(room: RoomShape) -> Vector2i:
+	if not GameState.current_enemy_spawns.is_empty():
+		return GameState.current_enemy_spawns[0]
+	if room != null:
+		return room.enemy_spawn_cell
+	return Vector2i(int(GRID_W / 2.0), GRID_H - 3)
+
+
+func _spawn_enemies() -> void:
+	_enemies.clear()
 	var room: RoomShape = GameState.current_room
-	var spawn_cell: Vector2i = room.enemy_spawn_cell if room != null else Vector2i(int(GRID_W / 2.0), GRID_H - 3)
-	_enemy.position = _cell_to_world(spawn_cell)
-	spawn_root.add_child(_enemy)
-	_enemy.died.connect(_on_enemy_died)
+	var spawns: Array[Vector2i] = GameState.current_enemy_spawns.duplicate()
+	if spawns.is_empty():
+		var fallback: Vector2i = room.enemy_spawn_cell if room != null else Vector2i(int(GRID_W / 2.0), GRID_H - 3)
+		spawns.append(fallback)
+	for cell in spawns:
+		var enemy: EnemyTurret = ENEMY_SCENE.instantiate()
+		enemy.position = _cell_to_world(cell)
+		spawn_root.add_child(enemy)
+		enemy.died.connect(_on_enemy_died)
+		_enemies.append(enemy)
 
 
 func _spawn_modifiers() -> void:
@@ -201,8 +232,11 @@ func _make_static_box(size: Vector3, color: Color) -> StaticBody3D:
 func _refresh_ui() -> void:
 	if _player and is_instance_valid(_player):
 		hp_label.text = "HP: %d / %d" % [_player.hp, _player.max_hp]
-	if _enemy and is_instance_valid(_enemy):
-		enemy_hp_label.text = "Turret HP: %d / %d" % [_enemy.hp, _enemy.max_hp]
+	var alive: int = 0
+	for e in _enemies:
+		if is_instance_valid(e) and e.hp > 0:
+			alive += 1
+	enemy_hp_label.text = "Turrets: %d / %d alive" % [alive, _enemies.size()]
 
 
 func _on_player_died() -> void:
@@ -218,8 +252,11 @@ func _on_player_died() -> void:
 func _on_enemy_died() -> void:
 	if _ended:
 		return
+	for e in _enemies:
+		if is_instance_valid(e) and e.hp > 0:
+			return
 	_ended = true
-	status_label.text = "Turret destroyed — back to cards in 1.5s..."
+	status_label.text = "All turrets destroyed — back to cards in 1.5s..."
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	await get_tree().create_timer(1.5).timeout
 	GameState.end_fight_phase()

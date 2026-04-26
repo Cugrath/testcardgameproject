@@ -9,6 +9,7 @@ const GRID_H: int = 15
 @export_multiline var layout: String = ""
 @export var player_spawn_cell: Vector2i = Vector2i(7, 2)
 @export var enemy_spawn_cell: Vector2i = Vector2i(7, 12)
+@export var enemy_spawn_candidates: Array[Vector2i] = []
 
 var _valid_cache: Array[Vector2i] = []
 var _valid_set: Dictionary = {}
@@ -18,6 +19,16 @@ func valid_cells() -> Array[Vector2i]:
 	if _valid_cache.is_empty():
 		_build_cache()
 	return _valid_cache
+
+
+func candidate_enemy_spawns() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for c in enemy_spawn_candidates:
+		if is_valid(c):
+			out.append(c)
+	if out.is_empty() and is_valid(enemy_spawn_cell):
+		out.append(enemy_spawn_cell)
+	return out
 
 
 func is_valid(cell: Vector2i) -> bool:

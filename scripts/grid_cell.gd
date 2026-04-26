@@ -6,6 +6,8 @@ signal cell_drop_requested(cell_pos: Vector2i, hand_index: int)
 var cell_pos: Vector2i = Vector2i.ZERO
 var occupied: bool = false
 var is_void: bool = false
+var is_enemy_spawn: bool = false
+var is_player_spawn: bool = false
 
 var _drag_active: bool = false
 var _hovering: bool = false
@@ -16,6 +18,10 @@ var _style_hover: StyleBoxFlat
 var _style_occupied: StyleBoxFlat
 var _style_occupied_drag: StyleBoxFlat
 var _style_void: StyleBoxFlat
+var _style_enemy_spawn: StyleBoxFlat
+var _style_enemy_spawn_drag: StyleBoxFlat
+var _style_player_spawn: StyleBoxFlat
+var _style_player_spawn_drag: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -33,6 +39,10 @@ func _build_styles() -> void:
 	_style_occupied = _make_box(Color(0.24, 0.21, 0.27), Color(0.45, 0.40, 0.55))
 	_style_occupied_drag = _make_box(Color(0.40, 0.20, 0.22), Color(0.85, 0.40, 0.45))
 	_style_void = _make_box(Color(0.04, 0.04, 0.06), Color(0.08, 0.08, 0.10))
+	_style_enemy_spawn = _make_box(Color(0.36, 0.14, 0.16), Color(0.85, 0.30, 0.32))
+	_style_enemy_spawn_drag = _make_box(Color(0.46, 0.20, 0.20), Color(1.0, 0.45, 0.45))
+	_style_player_spawn = _make_box(Color(0.14, 0.34, 0.18), Color(0.30, 0.85, 0.40))
+	_style_player_spawn_drag = _make_box(Color(0.20, 0.46, 0.24), Color(0.50, 1.0, 0.55))
 
 
 func _make_box(bg: Color, border: Color) -> StyleBoxFlat:
@@ -55,6 +65,16 @@ func set_void(value: bool) -> void:
 
 func set_occupied(value: bool) -> void:
 	occupied = value
+	_refresh_style()
+
+
+func set_enemy_spawn(value: bool) -> void:
+	is_enemy_spawn = value
+	_refresh_style()
+
+
+func set_player_spawn(value: bool) -> void:
+	is_player_spawn = value
 	_refresh_style()
 
 
@@ -92,10 +112,20 @@ func _refresh_style() -> void:
 			style = _style_occupied_drag
 		elif _hovering:
 			style = _style_hover
+		elif is_player_spawn:
+			style = _style_player_spawn_drag
+		elif is_enemy_spawn:
+			style = _style_enemy_spawn_drag
 		else:
 			style = _style_empty_drag
+	elif occupied:
+		style = _style_occupied
+	elif is_player_spawn:
+		style = _style_player_spawn
+	elif is_enemy_spawn:
+		style = _style_enemy_spawn
 	else:
-		style = _style_occupied if occupied else _style_idle
+		style = _style_idle
 	add_theme_stylebox_override("panel", style)
 
 

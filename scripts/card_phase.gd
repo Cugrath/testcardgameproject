@@ -59,9 +59,15 @@ func _build_grid() -> void:
 
 func _apply_room(room: RoomShape) -> void:
 	var has_room := room != null
+	var spawn_set: Dictionary = {}
+	for c in GameState.current_enemy_spawns:
+		spawn_set[c] = true
+	var player_cell: Vector2i = room.player_spawn_cell if has_room else Vector2i(-1, -1)
 	for cell in _grid_cells:
 		var v := has_room and not room.is_valid(cell.cell_pos)
 		cell.set_void(v)
+		cell.set_player_spawn(not v and has_room and cell.cell_pos == player_cell)
+		cell.set_enemy_spawn(not v and spawn_set.has(cell.cell_pos))
 	if room_label != null:
 		room_label.text = "Room: %s — drop cards on cells" % (room.display_name if has_room else "?")
 
@@ -95,7 +101,12 @@ func _refresh_status() -> void:
 func _refresh_queue_view() -> void:
 	for cell in _grid_cells:
 		cell.set_occupied(false)
-		cell.set_marker("")
+		var base_marker := ""
+		if cell.is_player_spawn:
+			base_marker = "P"
+		elif cell.is_enemy_spawn:
+			base_marker = "E"
+		cell.set_marker(base_marker)
 
 	for mod in GameState.queued_modifiers:
 		var glyph: String = _glyph_for(mod.get("type", -1))
