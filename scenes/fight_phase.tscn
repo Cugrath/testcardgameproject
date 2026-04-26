@@ -17,51 +17,6 @@ sky = SubResource("Sky_aec3s")
 ambient_light_source = 3
 ambient_light_energy = 0.5
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_ka6yu"]
-size = Vector3(20, 0.5, 20)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_53yir"]
-albedo_color = Color(0.3, 0.3, 0.35, 1)
-
-[sub_resource type="BoxMesh" id="BoxMesh_1s3qc"]
-size = Vector3(20, 0.5, 20)
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_xrydl"]
-size = Vector3(20, 4, 0.5)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_lhba3"]
-albedo_color = Color(0.4, 0.4, 0.5, 1)
-
-[sub_resource type="BoxMesh" id="BoxMesh_frmda"]
-size = Vector3(20, 4, 0.5)
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_4bwrw"]
-size = Vector3(20, 4, 0.5)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_opyi4"]
-albedo_color = Color(0.4, 0.4, 0.5, 1)
-
-[sub_resource type="BoxMesh" id="BoxMesh_p2kcg"]
-size = Vector3(20, 4, 0.5)
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_tct5x"]
-size = Vector3(0.5, 4, 20)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_j55ig"]
-albedo_color = Color(0.4, 0.4, 0.5, 1)
-
-[sub_resource type="BoxMesh" id="BoxMesh_05yxi"]
-size = Vector3(0.5, 4, 20)
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_bi384"]
-size = Vector3(0.5, 4, 20)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6n0e2"]
-albedo_color = Color(0.4, 0.4, 0.5, 1)
-
-[sub_resource type="BoxMesh" id="BoxMesh_n3i4i"]
-size = Vector3(0.5, 4, 20)
-
 [node name="FightPhase" type="Node3D" unique_id=445614507]
 script = ExtResource("1_363ox")
 
@@ -71,58 +26,6 @@ shadow_enabled = true
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1243706196]
 environment = SubResource("Environment_x4tse")
-
-[node name="Arena" type="Node3D" parent="." unique_id=2141759550]
-
-[node name="Floor" type="StaticBody3D" parent="Arena" unique_id=2053546288]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, 0)
-
-[node name="Collision" type="CollisionShape3D" parent="Arena/Floor" unique_id=1067489765]
-shape = SubResource("BoxShape3D_ka6yu")
-
-[node name="Mesh" type="MeshInstance3D" parent="Arena/Floor" unique_id=468088990]
-material_override = SubResource("StandardMaterial3D_53yir")
-mesh = SubResource("BoxMesh_1s3qc")
-
-[node name="WallNorth" type="StaticBody3D" parent="Arena" unique_id=1538707355]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 10)
-
-[node name="Collision" type="CollisionShape3D" parent="Arena/WallNorth" unique_id=729206118]
-shape = SubResource("BoxShape3D_xrydl")
-
-[node name="Mesh" type="MeshInstance3D" parent="Arena/WallNorth" unique_id=1204088888]
-material_override = SubResource("StandardMaterial3D_lhba3")
-mesh = SubResource("BoxMesh_frmda")
-
-[node name="WallSouth" type="StaticBody3D" parent="Arena" unique_id=1229639007]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -10)
-
-[node name="Collision" type="CollisionShape3D" parent="Arena/WallSouth" unique_id=998110115]
-shape = SubResource("BoxShape3D_4bwrw")
-
-[node name="Mesh" type="MeshInstance3D" parent="Arena/WallSouth" unique_id=304060848]
-material_override = SubResource("StandardMaterial3D_opyi4")
-mesh = SubResource("BoxMesh_p2kcg")
-
-[node name="WallEast" type="StaticBody3D" parent="Arena" unique_id=1314271518]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 2, 0)
-
-[node name="Collision" type="CollisionShape3D" parent="Arena/WallEast" unique_id=2082285660]
-shape = SubResource("BoxShape3D_tct5x")
-
-[node name="Mesh" type="MeshInstance3D" parent="Arena/WallEast" unique_id=823909014]
-material_override = SubResource("StandardMaterial3D_j55ig")
-mesh = SubResource("BoxMesh_05yxi")
-
-[node name="WallWest" type="StaticBody3D" parent="Arena" unique_id=402378157]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 2, 0)
-
-[node name="Collision" type="CollisionShape3D" parent="Arena/WallWest" unique_id=1903397491]
-shape = SubResource("BoxShape3D_bi384")
-
-[node name="Mesh" type="MeshInstance3D" parent="Arena/WallWest" unique_id=1229528734]
-material_override = SubResource("StandardMaterial3D_6n0e2")
-mesh = SubResource("BoxMesh_n3i4i")
 
 [node name="ModifiersRoot" type="Node3D" parent="." unique_id=237134903]
 

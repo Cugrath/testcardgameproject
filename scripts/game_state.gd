@@ -4,11 +4,13 @@ signal hand_changed
 signal energy_changed
 signal queue_changed
 signal phase_changed(phase: int)
+signal room_changed(room: RoomShape)
 
 enum Phase { CARD, FIGHT }
 
 const HAND_SIZE: int = 5
-const GRID_SIZE: int = 5
+const GRID_W: int = 15
+const GRID_H: int = 15
 const STARTING_DECK_PATHS: Array[String] = [
 	"res://resources/cards/jump_pad.tres",
 	"res://resources/cards/jump_pad.tres",
@@ -21,6 +23,13 @@ const STARTING_DECK_PATHS: Array[String] = [
 	"res://resources/cards/ammo_crate.tres",
 	"res://resources/cards/ammo_crate.tres",
 ]
+const ROOM_PATHS: Array[String] = [
+	"res://resources/rooms/square.tres",
+	"res://resources/rooms/wide_hall.tres",
+	"res://resources/rooms/l_shape.tres",
+	"res://resources/rooms/plus_shape.tres",
+	"res://resources/rooms/notched.tres",
+]
 
 var current_phase: int = Phase.CARD
 var max_energy: int = 3
@@ -30,12 +39,15 @@ var draw_pile: Array[CardData] = []
 var hand: Array[CardData] = []
 var discard_pile: Array[CardData] = []
 var queued_modifiers: Array[Dictionary] = []
+var current_room: RoomShape
 
 var _occupied_cells: Array[Vector2i] = []
+var _room_pool: Array[RoomShape] = []
 
 
 func _ready() -> void:
 	_load_starting_deck()
+	_load_room_pool()
 	start_card_phase()
 
 
@@ -50,13 +62,31 @@ func _load_starting_deck() -> void:
 	draw_pile.shuffle()
 
 
+func _load_room_pool() -> void:
+	_room_pool.clear()
+	for p in ROOM_PATHS:
+		var res := load(p)
+		if res is RoomShape:
+			_room_pool.append(res)
+		else:
+			push_warning("Missing or invalid room resource: %s" % p)
+
+
+func _pick_random_room() -> RoomShape:
+	if _room_pool.is_empty():
+		return null
+	return _room_pool[randi() % _room_pool.size()]
+
+
 func start_card_phase() -> void:
 	current_phase = Phase.CARD
 	energy = max_energy
 	queued_modifiers.clear()
 	_occupied_cells.clear()
+	current_room = _pick_random_room()
 	_discard_hand()
 	draw_cards(HAND_SIZE)
+	room_changed.emit(current_room)
 	energy_changed.emit()
 	queue_changed.emit()
 	phase_changed.emit(current_phase)
@@ -95,7 +125,16 @@ func _discard_hand() -> void:
 
 
 func play_card(idx: int) -> bool:
+	var anchor := _pick_random_empty_cell()
+	if anchor.x < 0:
+		return false
+	return play_card_at(idx, anchor)
+
+
+func play_card_at(idx: int, anchor: Vector2i) -> bool:
 	if idx < 0 or idx >= hand.size():
+		return false
+	if not _is_cell_playable(anchor):
 		return false
 	var card: CardData = hand[idx]
 	if card.cost > energy:
@@ -103,7 +142,9 @@ func play_card(idx: int) -> bool:
 	energy -= card.cost
 
 	var cells: Array[Vector2i] = []
-	for i in card.effect_amount:
+	cells.append(anchor)
+	_occupied_cells.append(anchor)
+	for i in range(1, card.effect_amount):
 		var cell := _pick_random_empty_cell()
 		if cell.x < 0:
 			break
@@ -123,13 +164,26 @@ func play_card(idx: int) -> bool:
 	return true
 
 
+func _is_cell_playable(cell: Vector2i) -> bool:
+	if cell.x < 0 or cell.y < 0 or cell.x >= GRID_W or cell.y >= GRID_H:
+		return false
+	if current_room != null and not current_room.is_valid(cell):
+		return false
+	return not _occupied_cells.has(cell)
+
+
 func _pick_random_empty_cell() -> Vector2i:
-	var available: Array[Vector2i] = []
-	for x in GRID_SIZE:
-		for y in GRID_SIZE:
-			var c := Vector2i(x, y)
+	var pool: Array[Vector2i] = []
+	if current_room != null:
+		for c in current_room.valid_cells():
 			if not _occupied_cells.has(c):
-				available.append(c)
-	if available.is_empty():
+				pool.append(c)
+	else:
+		for x in GRID_W:
+			for y in GRID_H:
+				var c := Vector2i(x, y)
+				if not _occupied_cells.has(c):
+					pool.append(c)
+	if pool.is_empty():
 		return Vector2i(-1, -1)
-	return available[randi() % available.size()]
+	return pool[randi() % pool.size()]

@@ -77,15 +77,17 @@ size_flags_vertical = 3
 [node name="PreviewPanel" type="PanelContainer" parent="Layout/PlayZone/Inner/PreviewAspect" unique_id=173987865]
 layout_mode = 2
 
-[node name="@MarginContainer@19324" type="MarginContainer" parent="Layout/PlayZone/Inner/PreviewAspect/PreviewPanel" unique_id=798895611]
+[node name="GridMargin" type="MarginContainer" parent="Layout/PlayZone/Inner/PreviewAspect/PreviewPanel" unique_id=798895611]
 layout_mode = 2
 theme_override_constants/margin_left = 8
 theme_override_constants/margin_top = 8
 theme_override_constants/margin_right = 8
 theme_override_constants/margin_bottom = 8
 
-[node name="Grid" type="GridContainer" parent="Layout/PlayZone/Inner/PreviewAspect/PreviewPanel" unique_id=268357326]
+[node name="Grid" type="GridContainer" parent="Layout/PlayZone/Inner/PreviewAspect/PreviewPanel/GridMargin" unique_id=268357326]
 layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
 theme_override_constants/h_separation = 4
 theme_override_constants/v_separation = 4
 columns = 5

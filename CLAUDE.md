@@ -27,21 +27,24 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 
 ### Architecture
 
-- **Autoload `GameState`** (`scripts/game_state.gd`) owns all run state: deck, hand, discard, energy, queued modifiers, phase enum, occupied grid cells. Emits `hand_changed`, `energy_changed`, `queue_changed`, `phase_changed`.
+- **Autoload `GameState`** (`scripts/game_state.gd`) owns all run state: deck, hand, discard, energy, queued modifiers, phase enum, occupied grid cells, **current room**. Emits `hand_changed`, `energy_changed`, `queue_changed`, `phase_changed`, `room_changed`. `GRID_W = GRID_H = 15`.
 - **`Main`** (`scripts/main.gd`, scene `scenes/main.tscn`) listens to `phase_changed` and swaps in the card_phase or fight_phase scene instance.
 - **Cards are Resources** (`extends Resource`, `class_name CardData`). Stored in `resources/cards/*.tres`. Effect kind is an enum; `effect_amount` is generic.
+- **Rooms are Resources** (`extends Resource`, `class_name RoomShape`). Stored in `resources/rooms/*.tres`. ASCII `layout` field (`#` valid, `.` void) defines a 15×15 floor mask, plus `player_spawn_cell` and `enemy_spawn_cell` (`Vector2i`). At each `start_card_phase()` GameState picks one at random.
 
 ### Files (scripts)
 
 | File | Role |
 |---|---|
-| `scripts/game_state.gd` | Autoload singleton — deck/hand/discard, energy, queued mods, phase, grid occupancy. HAND_SIZE=5, GRID_SIZE=5, max_energy=3. |
+| `scripts/game_state.gd` | Autoload singleton — deck/hand/discard, energy, queued mods, phase, grid occupancy, current_room. HAND_SIZE=5, GRID_W=GRID_H=15, max_energy=3. Loads room pool from `ROOM_PATHS` and picks one at random per card phase. |
+| `scripts/room_shape.gd` | `RoomShape` Resource. 15×15 ASCII `layout` (`#` valid, `.` void) with `player_spawn_cell` / `enemy_spawn_cell`. `valid_cells()` and `is_valid(cell)` cached on first call. |
 | `scripts/card_data.gd` | `CardData` Resource class. `enum EffectType { JUMP_PAD, PLATFORM, HEALTH_PACK, COVER, AMMO_CRATE }`. |
 | `scripts/main.gd` | Phase swapper. |
-| `scripts/card_phase.gd` | Card-phase Control. Builds 5×5 grid, refreshes hand, paints queued mod glyphs, Start Fight button. Grid path: `$Layout/PlayZone/Inner/PreviewAspect/PreviewPanel/Grid`. |
+| `scripts/card_phase.gd` | Card-phase Control. Builds 5×5 grid out of `GridCell` instances, refreshes hand, paints queued mod glyphs, broadcasts drag begin/end to cells, Start Fight button. Grid path: `$Layout/PlayZone/Inner/PreviewAspect/PreviewPanel/GridMargin/Grid`. |
 | `scripts/card.gd` | `CardView`. PanelContainer with drag. Recursively sets child `mouse_filter = IGNORE` so drag fires from anywhere on the card. |
-| `scripts/play_zone.gd` | Drop target. `_drop_data` calls `GameState.play_card(hand_index)`. |
-| `scripts/fight_phase.gd` | Fight-phase controller. Maps grid cell `(x,y)` → world `(x*4-8+2, 0, y*4-8+2)`. Spawns player + enemy + modifiers, handles win/lose. |
+| `scripts/grid_cell.gd` | `GridCell` (Panel). One drop target per grid cell. Stylebox swaps for idle / empty-drag / hover / occupied / occupied-drag. Emits `cell_drop_requested(cell_pos, hand_index)` on drop. |
+| `scripts/play_zone.gd` | Background panel only — no drop logic. Drops land on `GridCell` instances. |
+| `scripts/fight_phase.gd` | Fight-phase controller. Builds floor + walls procedurally from `GameState.current_room` (one floor tile per valid cell, one wall segment per boundary edge with an invalid neighbor). `CELL_SIZE = 2.0`, arena = 30×30 max. Spawns player at `room.player_spawn_cell`, enemy at `room.enemy_spawn_cell`, faces player at the enemy via atan2. |
 | `scripts/player_controller.gd` | `PlayerController` (`CharacterBody3D`). WASD + mouse look + Esc toggle + jump + LMB hitscan. Spawns yellow tracer. `damage_per_shot=20`, `max_hp=100`. |
 | `scripts/enemy_turret.gd` | `EnemyTurret` (`StaticBody3D`). Faces player, hitscans every `fire_interval` (1.5s default), spawns red tracer ending at first hit (so cover blocks visibly). `max_hp=50`, `damage=12`, `sight_range=30`. |
 | `scripts/tracer.gd` | Hitscan visual. Thin emissive box mesh between two world points, fades over `LIFETIME=0.08`. Player tracer: `Color(1.0, 0.95, 0.3)` (yellow). Turret tracer: `Color(1.0, 0.2, 0.2)` (red). |
@@ -51,11 +54,12 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 ### Files (scenes & resources)
 
 - `scenes/main.tscn` — root scene. Contains `Main` node + UI layer. Set as project main scene.
-- `scenes/card_phase.tscn` — Control. Layout: TopBar (Energy/Deck/Discard/Queue labels) → PlayZone (drop target, contains AspectRatioContainer-wrapped 5×5 grid) → HandPanel (centered HBoxContainer) → BottomBar (StartFightButton).
+- `scenes/card_phase.tscn` — Control. Layout: TopBar (Energy/Deck/Discard/Queue labels) → PlayZone (visual only) → HandPanel (centered HBoxContainer) → BottomBar (StartFightButton). Grid lives at `PlayZone/Inner/PreviewAspect/PreviewPanel/GridMargin/Grid`; cells are added programmatically in `card_phase.gd._build_grid()`.
 - `scenes/card.tscn` — PanelContainer 140×200. Header has CostLabel + TitleLabel (left-aligned, `font_size=11`, ellipsis trim). ArtRect with placeholder ColorRect. EffectLabel + DescLabel.
-- `scenes/fight_phase.tscn` — Node3D. Sun + WorldEnvironment, Arena (Floor + 4 walls, all StaticBody3D with collision), ModifiersRoot, SpawnRoot, UI CanvasLayer (HpLabel, EnemyHpLabel, StatusLabel, Crosshair).
+- `scenes/fight_phase.tscn` — Node3D. Sun + WorldEnvironment, ModifiersRoot, SpawnRoot, UI CanvasLayer (HpLabel, EnemyHpLabel, StatusLabel, Crosshair). The `Arena` node (Floor + Walls) is built procedurally in `_ready()` from the current room shape.
 - `scenes/jump_pad.tscn`, `scenes/health_pack.tscn` — modifier scenes.
 - `resources/cards/*.tres` — 5 cards: jump_pad, platform, health_pack, cover, ammo_crate. Starter deck (in `game_state.gd`): 2× jump_pad, 3× platform, 1× health_pack, 2× cover, 2× ammo_crate.
+- `resources/rooms/*.tres` — 5 starter rooms: `square` (full 15×15), `wide_hall` (E-W corridor 15×5), `l_shape` (L-bend, top-right corner cut), `plus_shape` (cross), `notched` (15×15 with bottom-right 5×6 cut).
 
 ### Project settings
 
@@ -73,19 +77,35 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 
 ## Pending / not yet done
 
-- Save/commit the tracer feature (uncommitted as of session end).
-- User has not yet manually verified that drag-from-art-area works after the recursive mouse_filter fix.
+- Targeted card placement (session 1) and 15×15 grid + variable rooms (session 2) are both uncommitted as of session end.
+
+## Variable room shapes (session 2026-04-25, second pass)
+
+- `RoomShape` resource picked at random each card phase from `GameState.ROOM_PATHS`. Validation: `GameState._is_cell_playable(cell)` rejects out-of-bounds, void, or already-occupied cells.
+- Card phase: all 225 cells built once; `_apply_room()` toggles each cell's `is_void` flag. Void cells use a near-black "void" stylebox, switch `mouse_filter = IGNORE`, and `_can_drop_data` returns false.
+- Fight phase floor: one `StaticBody3D` named `Floor` with a CollisionShape3D + MeshInstance3D pair per valid cell (shared `BoxShape3D`/`BoxMesh`/material). One wall body named `Walls` with one segment per boundary edge whose neighbor is invalid (covers perimeter and L/notch interior corners).
+- `CELL_SIZE = 2.0`, arena half-extents = `GRID * CELL / 2 = 15`. Cell-to-world: `((x + 0.5) * 2 - 15, 0, (y + 0.5) * 2 - 15)`.
+- Modifier sizes (3-unit platform, 2.5×0.4 cover) were left at their pre-refactor values; they now extend beyond their assigned cell. Visually fine but expect overlap if the player places two structures in adjacent cells.
+- Spawn-cell collisions are NOT excluded from `_is_cell_playable` — the player can drop a modifier directly on the enemy or their own spawn cell. Intentional for now; revisit if it's annoying.
+
+## Targeted card placement (session 2026-04-25)
+
+- Each grid cell is a `GridCell` Panel with its own `_can_drop_data` / `_drop_data`. Drop emits `cell_drop_requested(cell_pos, hand_index)` → `card_phase.gd._on_cell_drop()` → `GameState.play_card_at(idx, anchor)`.
+- `GameState.play_card_at(idx, anchor)` validates idx, energy, in-bounds, unoccupied, then anchors first cell to `anchor`. For multi-cell cards (`effect_amount > 1`, e.g. ammo_crate=2) the remaining cells use the existing `_pick_random_empty_cell()` fallback.
+- `GameState.play_card(idx)` is preserved as a random-anchor convenience that picks a random empty cell and forwards to `play_card_at` — useful from `execute_game_script` for tests since the MCP can't trigger real drag events.
+- Drag visual feedback: `card_phase.gd._notification(NOTIFICATION_DRAG_BEGIN/END)` calls `set_drag_active()` on every cell. Cells swap stylebox: empty=green, hovered-empty=bright green, occupied=red. Hover state driven by `mouse_entered`/`mouse_exited`.
+- `play_zone.gd` no longer has drop callbacks — drops only land on cells. Dropping in the play zone outside any cell silently rejects.
+- Grid layout bug fix: previous `card_phase.tscn` had an empty floating `MarginContainer` and the `Grid` as siblings under `PreviewPanel`. Restructured to nest `Grid` inside `GridMargin`, and cells now use `SIZE_EXPAND_FILL` so they fill the AspectRatioContainer.
 
 ## Possible next mechanics (not yet chosen)
 
 User picks the order; these are the candidates I've already considered:
 
-1. **Card targeting on grid** — click card, then click a cell, instead of auto-placement. (User signaled "may change to targeted later".)
-2. **Real ammo system** — Ammo Crate becomes meaningful. Player gets a magazine + reload, picks up ammo from spawned crates.
-3. **Multiple enemies + arena variety** — more than one turret, maybe a melee/charger type.
-4. **Encounter rewards & deckbuilding loop** — between fights, offer card picks. Lays foundation for the actual roguelike run.
-5. **Card art slots populated** — placeholder shapes per effect type so cards visually distinguish themselves.
-6. **Map / run structure** — Slay-the-Spire-style node graph between encounters.
+1. **Real ammo system** — Ammo Crate becomes meaningful. Player gets a magazine + reload, picks up ammo from spawned crates.
+2. **Multiple enemies + arena variety** — more than one turret, maybe a melee/charger type.
+3. **Encounter rewards & deckbuilding loop** — between fights, offer card picks. Lays foundation for the actual roguelike run.
+4. **Card art slots populated** — placeholder shapes per effect type so cards visually distinguish themselves.
+5. **Map / run structure** — Slay-the-Spire-style node graph between encounters.
 
 ## File map quick reference
 
@@ -108,17 +128,26 @@ testcardgameproject/
 │   ├── main.gd
 │   ├── card_phase.gd
 │   ├── card.gd
+│   ├── grid_cell.gd
 │   ├── play_zone.gd
 │   ├── fight_phase.gd
 │   ├── player_controller.gd
 │   ├── enemy_turret.gd
 │   ├── tracer.gd
 │   ├── jump_pad.gd
-│   └── health_pack.gd
-└── resources/cards/
-    ├── jump_pad.tres
-    ├── platform.tres
-    ├── health_pack.tres
-    ├── cover.tres
-    └── ammo_crate.tres
+│   ├── health_pack.gd
+│   └── room_shape.gd
+└── resources/
+    ├── cards/
+    │   ├── jump_pad.tres
+    │   ├── platform.tres
+    │   ├── health_pack.tres
+    │   ├── cover.tres
+    │   └── ammo_crate.tres
+    └── rooms/
+        ├── square.tres
+        ├── wide_hall.tres
+        ├── l_shape.tres
+        ├── plus_shape.tres
+        └── notched.tres
 ```

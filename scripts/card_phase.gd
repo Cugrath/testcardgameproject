@@ -1,28 +1,32 @@
 extends Control
 
 const CARD_SCENE := preload("res://scenes/card.tscn")
-const GRID_SIZE: int = 5
+const GRID_W: int = 15
+const GRID_H: int = 15
 
 @onready var energy_label: Label = $Layout/TopBar/EnergyLabel
 @onready var deck_label: Label = $Layout/TopBar/DeckLabel
 @onready var discard_label: Label = $Layout/TopBar/DiscardLabel
 @onready var queue_label: Label = $Layout/TopBar/QueueLabel
-@onready var grid: GridContainer = $Layout/PlayZone/Inner/PreviewAspect/PreviewPanel/Grid
+@onready var grid: GridContainer = $Layout/PlayZone/Inner/PreviewAspect/PreviewPanel/GridMargin/Grid
 @onready var hand_container: HBoxContainer = $Layout/HandPanel/HandContainer
 @onready var start_fight_button: Button = $Layout/BottomBar/StartFightButton
+@onready var room_label: Label = $Layout/PlayZone/Inner/Label
 
-var _grid_cells: Array[Panel] = []
+var _grid_cells: Array[GridCell] = []
 
 
 func _ready() -> void:
-	grid.columns = GRID_SIZE
+	grid.columns = GRID_W
 	_build_grid()
 
 	GameState.hand_changed.connect(_refresh_hand)
 	GameState.energy_changed.connect(_refresh_status)
 	GameState.queue_changed.connect(_refresh_queue_view)
+	GameState.room_changed.connect(_on_room_changed)
 	start_fight_button.pressed.connect(_on_start_fight_pressed)
 
+	_apply_room(GameState.current_room)
 	_refresh_hand()
 	_refresh_status()
 	_refresh_queue_view()
@@ -32,19 +36,39 @@ func _build_grid() -> void:
 	for child in grid.get_children():
 		child.queue_free()
 	_grid_cells.clear()
-	for i in GRID_SIZE * GRID_SIZE:
-		var cell := Panel.new()
-		cell.custom_minimum_size = Vector2(48, 48)
-		var label := Label.new()
-		label.name = "Marker"
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.anchor_right = 1.0
-		label.anchor_bottom = 1.0
-		label.add_theme_font_size_override("font_size", 22)
-		cell.add_child(label)
-		grid.add_child(cell)
-		_grid_cells.append(cell)
+	for y in GRID_H:
+		for x in GRID_W:
+			var cell := GridCell.new()
+			cell.cell_pos = Vector2i(x, y)
+			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			cell.custom_minimum_size = Vector2(20, 20)
+			var label := Label.new()
+			label.name = "Marker"
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			label.anchor_right = 1.0
+			label.anchor_bottom = 1.0
+			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			label.add_theme_font_size_override("font_size", 18)
+			cell.add_child(label)
+			cell.cell_drop_requested.connect(_on_cell_drop)
+			grid.add_child(cell)
+			_grid_cells.append(cell)
+
+
+func _apply_room(room: RoomShape) -> void:
+	var has_room := room != null
+	for cell in _grid_cells:
+		var v := has_room and not room.is_valid(cell.cell_pos)
+		cell.set_void(v)
+	if room_label != null:
+		room_label.text = "Room: %s — drop cards on cells" % (room.display_name if has_room else "?")
+
+
+func _on_room_changed(room: RoomShape) -> void:
+	_apply_room(room)
+	_refresh_queue_view()
 
 
 func _refresh_hand() -> void:
@@ -70,17 +94,17 @@ func _refresh_status() -> void:
 
 func _refresh_queue_view() -> void:
 	for cell in _grid_cells:
-		var marker: Label = cell.get_node("Marker")
-		marker.text = ""
+		cell.set_occupied(false)
+		cell.set_marker("")
 
 	for mod in GameState.queued_modifiers:
 		var glyph: String = _glyph_for(mod.get("type", -1))
 		var cells: Array = mod.get("cells", [])
 		for c in cells:
-			var idx: int = int(c.y) * GRID_SIZE + int(c.x)
+			var idx: int = int(c.y) * GRID_W + int(c.x)
 			if idx >= 0 and idx < _grid_cells.size():
-				var marker: Label = _grid_cells[idx].get_node("Marker")
-				marker.text = glyph
+				_grid_cells[idx].set_occupied(true)
+				_grid_cells[idx].set_marker(glyph)
 	_refresh_status()
 
 
@@ -92,6 +116,19 @@ func _glyph_for(effect_type: int) -> String:
 		CardData.EffectType.COVER: return "B"
 		CardData.EffectType.AMMO_CRATE: return "A"
 	return "?"
+
+
+func _on_cell_drop(cell_pos: Vector2i, hand_index: int) -> void:
+	GameState.play_card_at(hand_index, cell_pos)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_BEGIN:
+		for cell in _grid_cells:
+			cell.set_drag_active(true)
+	elif what == NOTIFICATION_DRAG_END:
+		for cell in _grid_cells:
+			cell.set_drag_active(false)
 
 
 func _on_start_fight_pressed() -> void:
