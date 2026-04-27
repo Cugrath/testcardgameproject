@@ -1,25 +1,22 @@
 extends Control
 
 const CARD_SCENE := preload("res://scenes/card.tscn")
-const GRID_W: int = 15
-const GRID_H: int = 15
 
 @onready var energy_label: Label = $Layout/TopBar/EnergyLabel
 @onready var deck_label: Label = $Layout/TopBar/DeckLabel
 @onready var discard_label: Label = $Layout/TopBar/DiscardLabel
 @onready var queue_label: Label = $Layout/TopBar/QueueLabel
+@onready var preview_aspect: AspectRatioContainer = $Layout/PlayZone/Inner/PreviewAspect
 @onready var grid: GridContainer = $Layout/PlayZone/Inner/PreviewAspect/PreviewPanel/GridMargin/Grid
 @onready var hand_container: HBoxContainer = $Layout/HandPanel/HandContainer
 @onready var start_fight_button: Button = $Layout/BottomBar/StartFightButton
 @onready var room_label: Label = $Layout/PlayZone/Inner/Label
 
 var _grid_cells: Array[GridCell] = []
+var _grid_by_pos: Dictionary = {}
 
 
 func _ready() -> void:
-	grid.columns = GRID_W
-	_build_grid()
-
 	GameState.hand_changed.connect(_refresh_hand)
 	GameState.energy_changed.connect(_refresh_status)
 	GameState.queue_changed.connect(_refresh_queue_view)
@@ -32,17 +29,27 @@ func _ready() -> void:
 	_refresh_queue_view()
 
 
-func _build_grid() -> void:
+func _rebuild_grid_for(room: RoomShape) -> void:
 	for child in grid.get_children():
 		child.queue_free()
 	_grid_cells.clear()
-	for y in GRID_H:
-		for x in GRID_W:
+	_grid_by_pos.clear()
+	var w: int = room.width() if room != null else 15
+	var h: int = room.height() if room != null else 15
+	if w <= 0:
+		w = 1
+	if h <= 0:
+		h = 1
+	grid.columns = w
+	if preview_aspect != null:
+		preview_aspect.ratio = float(w) / float(h)
+	for y in h:
+		for x in w:
 			var cell := GridCell.new()
 			cell.cell_pos = Vector2i(x, y)
 			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			cell.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			cell.custom_minimum_size = Vector2(20, 20)
+			cell.custom_minimum_size = Vector2(12, 12)
 			var label := Label.new()
 			label.name = "Marker"
 			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -50,24 +57,44 @@ func _build_grid() -> void:
 			label.anchor_right = 1.0
 			label.anchor_bottom = 1.0
 			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			label.add_theme_font_size_override("font_size", 18)
+			label.add_theme_font_size_override("font_size", _marker_font_size_for(maxi(w, h)))
 			cell.add_child(label)
 			cell.cell_drop_requested.connect(_on_cell_drop)
 			grid.add_child(cell)
 			_grid_cells.append(cell)
+			_grid_by_pos[cell.cell_pos] = cell
+
+
+func _marker_font_size_for(max_dim: int) -> int:
+	if max_dim <= 16:
+		return 18
+	if max_dim <= 22:
+		return 14
+	if max_dim <= 32:
+		return 10
+	return 8
 
 
 func _apply_room(room: RoomShape) -> void:
+	_rebuild_grid_for(room)
 	var has_room := room != null
-	var spawn_set: Dictionary = {}
+	var enemy_set: Dictionary = {}
 	for c in GameState.current_enemy_spawns:
-		spawn_set[c] = true
+		enemy_set[c] = true
+	var bat_set: Dictionary = {}
+	for c in GameState.current_bat_spawns:
+		bat_set[c] = true
 	var player_cell: Vector2i = room.player_spawn_cell if has_room else Vector2i(-1, -1)
 	for cell in _grid_cells:
 		var v := has_room and not room.is_valid(cell.cell_pos)
 		cell.set_void(v)
 		cell.set_player_spawn(not v and has_room and cell.cell_pos == player_cell)
-		cell.set_enemy_spawn(not v and spawn_set.has(cell.cell_pos))
+		cell.set_bat_spawn(not v and bat_set.has(cell.cell_pos))
+		cell.set_enemy_spawn(not v and enemy_set.has(cell.cell_pos))
+		if not v and has_room:
+			cell.set_height(room.cell_height(cell.cell_pos))
+		else:
+			cell.set_height(0)
 	if room_label != null:
 		room_label.text = "Room: %s — drop cards on cells" % (room.display_name if has_room else "?")
 
@@ -104,6 +131,8 @@ func _refresh_queue_view() -> void:
 		var base_marker := ""
 		if cell.is_player_spawn:
 			base_marker = "P"
+		elif cell.is_bat_spawn:
+			base_marker = "v"
 		elif cell.is_enemy_spawn:
 			base_marker = "E"
 		cell.set_marker(base_marker)
@@ -112,10 +141,10 @@ func _refresh_queue_view() -> void:
 		var glyph: String = _glyph_for(mod.get("type", -1))
 		var cells: Array = mod.get("cells", [])
 		for c in cells:
-			var idx: int = int(c.y) * GRID_W + int(c.x)
-			if idx >= 0 and idx < _grid_cells.size():
-				_grid_cells[idx].set_occupied(true)
-				_grid_cells[idx].set_marker(glyph)
+			if _grid_by_pos.has(c):
+				var cell: GridCell = _grid_by_pos[c]
+				cell.set_occupied(true)
+				cell.set_marker(glyph)
 	_refresh_status()
 
 

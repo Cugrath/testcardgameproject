@@ -8,6 +8,7 @@ height = 1.8
 
 [node name="Player" type="CharacterBody3D" unique_id=2063248399]
 script = ExtResource("1_3vyb7")
+speed = 12.0
 
 [node name="Collision" type="CollisionShape3D" parent="." unique_id=1517291967]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)

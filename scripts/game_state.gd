@@ -9,8 +9,6 @@ signal room_changed(room: RoomShape)
 enum Phase { CARD, FIGHT }
 
 const HAND_SIZE: int = 5
-const GRID_W: int = 15
-const GRID_H: int = 15
 const STARTING_DECK_PATHS: Array[String] = [
 	"res://resources/cards/jump_pad.tres",
 	"res://resources/cards/jump_pad.tres",
@@ -29,6 +27,9 @@ const ROOM_PATHS: Array[String] = [
 	"res://resources/rooms/l_shape.tres",
 	"res://resources/rooms/plus_shape.tres",
 	"res://resources/rooms/notched.tres",
+	"res://resources/rooms/arena_20.tres",
+	"res://resources/rooms/corridors.tres",
+	"res://resources/rooms/stadium.tres",
 ]
 
 var current_phase: int = Phase.CARD
@@ -41,9 +42,12 @@ var discard_pile: Array[CardData] = []
 var queued_modifiers: Array[Dictionary] = []
 var current_room: RoomShape
 var current_enemy_spawns: Array[Vector2i] = []
+var current_bat_spawns: Array[Vector2i] = []
 
-const MIN_ENEMIES: int = 1
-const MAX_ENEMIES: int = 3
+const MIN_TURRETS: int = 1
+const MAX_TURRETS: int = 3
+const MIN_BATS: int = 1
+const MAX_BATS: int = 6
 
 var _occupied_cells: Array[Vector2i] = []
 var _room_pool: Array[RoomShape] = []
@@ -82,22 +86,38 @@ func _pick_random_room() -> RoomShape:
 	return _room_pool[randi() % _room_pool.size()]
 
 
-func _roll_enemy_spawns(room: RoomShape) -> Array[Vector2i]:
-	var result: Array[Vector2i] = []
+func _roll_spawns(room: RoomShape) -> void:
+	current_enemy_spawns.clear()
+	current_bat_spawns.clear()
 	if room == null:
-		return result
+		return
 	var pool: Array[Vector2i] = []
 	for c in room.candidate_enemy_spawns():
 		if c != room.player_spawn_cell:
 			pool.append(c)
 	if pool.is_empty():
-		return result
-	pool.shuffle()
-	var count: int = randi_range(MIN_ENEMIES, MAX_ENEMIES)
-	count = mini(count, pool.size())
-	for i in count:
-		result.append(pool[i])
-	return result
+		return
+	# 0 = turrets only, 1 = bats only, 2 = both
+	var roll: int = randi() % 3
+	var has_turrets: bool = roll != 1
+	var has_bats: bool = roll != 0
+	if has_turrets:
+		var tp := pool.duplicate()
+		tp.shuffle()
+		var count: int = mini(randi_range(MIN_TURRETS, MAX_TURRETS), tp.size())
+		for i in count:
+			current_enemy_spawns.append(tp[i])
+	if has_bats:
+		var bp: Array[Vector2i] = []
+		for c in pool:
+			if not current_enemy_spawns.has(c):
+				bp.append(c)
+		if bp.is_empty():
+			bp = pool.duplicate()
+		bp.shuffle()
+		var count: int = mini(randi_range(MIN_BATS, MAX_BATS), bp.size())
+		for i in count:
+			current_bat_spawns.append(bp[i])
 
 
 func start_card_phase() -> void:
@@ -106,7 +126,7 @@ func start_card_phase() -> void:
 	queued_modifiers.clear()
 	_occupied_cells.clear()
 	current_room = _pick_random_room()
-	current_enemy_spawns = _roll_enemy_spawns(current_room)
+	_roll_spawns(current_room)
 	_discard_hand()
 	draw_cards(HAND_SIZE)
 	room_changed.emit(current_room)
@@ -188,9 +208,7 @@ func play_card_at(idx: int, anchor: Vector2i) -> bool:
 
 
 func _is_cell_playable(cell: Vector2i) -> bool:
-	if cell.x < 0 or cell.y < 0 or cell.x >= GRID_W or cell.y >= GRID_H:
-		return false
-	if current_room != null and not current_room.is_valid(cell):
+	if current_room == null or not current_room.is_valid(cell):
 		return false
 	return not _occupied_cells.has(cell)
 
@@ -201,12 +219,6 @@ func _pick_random_empty_cell() -> Vector2i:
 		for c in current_room.valid_cells():
 			if not _occupied_cells.has(c):
 				pool.append(c)
-	else:
-		for x in GRID_W:
-			for y in GRID_H:
-				var c := Vector2i(x, y)
-				if not _occupied_cells.has(c):
-					pool.append(c)
 	if pool.is_empty():
 		return Vector2i(-1, -1)
 	return pool[randi() % pool.size()]

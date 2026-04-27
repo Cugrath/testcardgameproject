@@ -1,8 +1,9 @@
 class_name RoomShape
 extends Resource
 
-const GRID_W: int = 15
-const GRID_H: int = 15
+const MAX_GRID_W: int = 50
+const MAX_GRID_H: int = 50
+const MAX_CELL_HEIGHT: int = 2
 
 @export var id: StringName = &""
 @export var display_name: String = ""
@@ -13,10 +14,15 @@ const GRID_H: int = 15
 
 var _valid_cache: Array[Vector2i] = []
 var _valid_set: Dictionary = {}
+var _height_map: Dictionary = {}
+var _max_height_cache: int = 0
+var _width: int = 0
+var _height: int = 0
+var _built: bool = false
 
 
 func valid_cells() -> Array[Vector2i]:
-	if _valid_cache.is_empty():
+	if not _built:
 		_build_cache()
 	return _valid_cache
 
@@ -32,24 +38,76 @@ func candidate_enemy_spawns() -> Array[Vector2i]:
 
 
 func is_valid(cell: Vector2i) -> bool:
-	if cell.x < 0 or cell.y < 0 or cell.x >= GRID_W or cell.y >= GRID_H:
+	if cell.x < 0 or cell.y < 0 or cell.x >= MAX_GRID_W or cell.y >= MAX_GRID_H:
 		return false
-	if _valid_cache.is_empty():
+	if not _built:
 		_build_cache()
 	return _valid_set.has(cell)
 
 
+func cell_height(cell: Vector2i) -> int:
+	if not _built:
+		_build_cache()
+	return int(_height_map.get(cell, 0))
+
+
+func max_height() -> int:
+	if not _built:
+		_build_cache()
+	return _max_height_cache
+
+
+func width() -> int:
+	if not _built:
+		_build_cache()
+	return _width
+
+
+func height() -> int:
+	if not _built:
+		_build_cache()
+	return _height
+
+
 func _build_cache() -> void:
+	_built = true
 	_valid_cache.clear()
 	_valid_set.clear()
+	_height_map.clear()
+	_max_height_cache = 0
+	_width = 0
+	_height = 0
 	var lines := layout.split("\n")
-	var h: int = mini(lines.size(), GRID_H)
-	for y in h:
+	while not lines.is_empty():
+		var last_idx: int = lines.size() - 1
+		if lines[last_idx].strip_edges().is_empty():
+			lines.remove_at(last_idx)
+		else:
+			break
+	var rows: int = mini(lines.size(), MAX_GRID_H)
+	_height = rows
+	for y in rows:
 		var line: String = lines[y]
-		var w: int = mini(line.length(), GRID_W)
+		var w: int = mini(line.length(), MAX_GRID_W)
+		if w > _width:
+			_width = w
 		for x in w:
 			var ch := line.substr(x, 1)
-			if ch == "#":
+			var cell_h: int = -1
+			if ch == "#" or ch == "0":
+				cell_h = 0
+			elif ch == "1":
+				cell_h = 1
+			elif ch == "2":
+				cell_h = 2
+			if cell_h >= 0:
 				var c := Vector2i(x, y)
 				_valid_cache.append(c)
 				_valid_set[c] = true
+				_height_map[c] = cell_h
+				if cell_h > _max_height_cache:
+					_max_height_cache = cell_h
+	if _width == 0:
+		_width = 1
+	if _height == 0:
+		_height = 1

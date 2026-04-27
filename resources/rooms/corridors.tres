@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="RoomShape" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/room_shape.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"corridors"
+display_name = "Pillared Hall"
+layout = "000000000000000000000000000000
+000000000000000000000000000000
+000000000000000000000000000000
+000011110000011110000011110000
+000012210000012210000012210000
+000012210000012210000012210000
+000011110000011110000011110000
+000000000000000000000000000000
+000000000000000000000000000000
+000000000000000000000000000000
+000000000000000000000000000000
+000000000000000000000000000000"
+player_spawn_cell = Vector2i(1, 5)
+enemy_spawn_cell = Vector2i(28, 5)
+enemy_spawn_candidates = Array[Vector2i]([Vector2i(28, 5), Vector2i(5, 4), Vector2i(14, 4), Vector2i(23, 4), Vector2i(10, 1), Vector2i(10, 10), Vector2i(20, 8), Vector2i(5, 8)])

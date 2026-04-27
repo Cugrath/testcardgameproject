@@ -87,3 +87,51 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 3
 theme_override_font_sizes/font_size = 28
 text = "+"
+
+[node name="AmmoPanel" type="Control" parent="UI" unique_id=4123991001]
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -260.0
+offset_top = -110.0
+offset_right = -20.0
+offset_bottom = -20.0
+mouse_filter = 2
+
+[node name="RifleLabel" type="Label" parent="UI/AmmoPanel" unique_id=4123991002]
+offset_top = 0.0
+offset_right = 240.0
+offset_bottom = 22.0
+theme_override_colors/font_color = Color(1, 0.92, 0.5, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 18
+text = "Rifle  --/--"
+
+[node name="RifleBar" type="ProgressBar" parent="UI/AmmoPanel" unique_id=4123991003]
+offset_top = 22.0
+offset_right = 240.0
+offset_bottom = 38.0
+max_value = 60.0
+value = 30.0
+show_percentage = false
+
+[node name="ShotgunLabel" type="Label" parent="UI/AmmoPanel" unique_id=4123991004]
+offset_top = 46.0
+offset_right = 240.0
+offset_bottom = 68.0
+theme_override_colors/font_color = Color(1, 0.5, 0.4, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 18
+text = "Shotgun  --/--"
+
+[node name="ShotgunBar" type="ProgressBar" parent="UI/AmmoPanel" unique_id=4123991005]
+offset_top = 68.0
+offset_right = 240.0
+offset_bottom = 84.0
+max_value = 16.0
+value = 8.0
+show_percentage = false

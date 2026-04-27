@@ -8,6 +8,8 @@ var occupied: bool = false
 var is_void: bool = false
 var is_enemy_spawn: bool = false
 var is_player_spawn: bool = false
+var is_bat_spawn: bool = false
+var height: int = 0
 
 var _drag_active: bool = false
 var _hovering: bool = false
@@ -22,6 +24,8 @@ var _style_enemy_spawn: StyleBoxFlat
 var _style_enemy_spawn_drag: StyleBoxFlat
 var _style_player_spawn: StyleBoxFlat
 var _style_player_spawn_drag: StyleBoxFlat
+var _style_bat_spawn: StyleBoxFlat
+var _style_bat_spawn_drag: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -43,6 +47,8 @@ func _build_styles() -> void:
 	_style_enemy_spawn_drag = _make_box(Color(0.46, 0.20, 0.20), Color(1.0, 0.45, 0.45))
 	_style_player_spawn = _make_box(Color(0.14, 0.34, 0.18), Color(0.30, 0.85, 0.40))
 	_style_player_spawn_drag = _make_box(Color(0.20, 0.46, 0.24), Color(0.50, 1.0, 0.55))
+	_style_bat_spawn = _make_box(Color(0.36, 0.22, 0.10), Color(0.95, 0.65, 0.20))
+	_style_bat_spawn_drag = _make_box(Color(0.46, 0.30, 0.14), Color(1.0, 0.78, 0.30))
 
 
 func _make_box(bg: Color, border: Color) -> StyleBoxFlat:
@@ -61,6 +67,7 @@ func set_void(value: bool) -> void:
 	else:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 	_refresh_style()
+	_refresh_modulate()
 
 
 func set_occupied(value: bool) -> void:
@@ -73,9 +80,27 @@ func set_enemy_spawn(value: bool) -> void:
 	_refresh_style()
 
 
+func set_bat_spawn(value: bool) -> void:
+	is_bat_spawn = value
+	_refresh_style()
+
+
 func set_player_spawn(value: bool) -> void:
 	is_player_spawn = value
 	_refresh_style()
+
+
+func set_height(value: int) -> void:
+	height = max(0, value)
+	_refresh_modulate()
+
+
+func _refresh_modulate() -> void:
+	if is_void:
+		modulate = Color.WHITE
+		return
+	var b: float = 1.0 + 0.28 * float(height)
+	modulate = Color(b, b, b)
 
 
 func set_drag_active(value: bool) -> void:
@@ -114,6 +139,8 @@ func _refresh_style() -> void:
 			style = _style_hover
 		elif is_player_spawn:
 			style = _style_player_spawn_drag
+		elif is_bat_spawn:
+			style = _style_bat_spawn_drag
 		elif is_enemy_spawn:
 			style = _style_enemy_spawn_drag
 		else:
@@ -122,6 +149,8 @@ func _refresh_style() -> void:
 		style = _style_occupied
 	elif is_player_spawn:
 		style = _style_player_spawn
+	elif is_bat_spawn:
+		style = _style_bat_spawn
 	elif is_enemy_spawn:
 		style = _style_enemy_spawn
 	else:
