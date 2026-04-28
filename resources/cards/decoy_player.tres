@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"decoy_player"
+display_name = "Decoy Player"
+description = "Stationary decoy with 80 HP. Enemies inside its 12m aggro sphere target it instead of you."
+cost = 2
+effect_type = 8
+effect_amount = 1
+rarity = 2

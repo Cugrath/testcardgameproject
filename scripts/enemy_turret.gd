@@ -34,6 +34,7 @@ const MUZZLE_HEIGHT: float = 1.4
 
 var hp: int
 var _player: Node3D
+var _target: Node3D
 var _dead: bool = false
 var _state: int = State.COOLDOWN
 var _state_timer: float = 0.0
@@ -44,12 +45,15 @@ var _eye_mesh: MeshInstance3D
 var _body_base_color: Color = Color(0.8, 0.2, 0.2)
 var _eye_base_color: Color = Color(1.0, 0.9, 0.1)
 var _hit_flash_timer: float = 0.0
+var is_friendly: bool = false
+var _slow_count: int = 0
 
 
 func _ready() -> void:
 	hp = max_hp
 	_state_timer = fire_interval
 	add_to_group("enemy")
+	add_to_group("friendly_enemy" if is_friendly else "hostile_enemy")
 	_body_mesh = get_node_or_null("BodyMesh") as MeshInstance3D
 	_eye_mesh = get_node_or_null("Eye") as MeshInstance3D
 	if _body_mesh != null:
@@ -62,7 +66,51 @@ func _ready() -> void:
 		if eye_mat != null:
 			_eye_mesh.material_override = eye_mat.duplicate()
 			_eye_base_color = (_eye_mesh.material_override as StandardMaterial3D).albedo_color
+	if is_friendly:
+		_apply_friendly_visuals()
 	hp_changed.emit(hp, max_hp)
+
+
+func set_friendly(value: bool) -> void:
+	is_friendly = value
+	if value:
+		aim_speed = 2.5
+		charge_time = 0.5
+		fire_interval = 0.3
+		damage = 20
+		sight_range = 50.0
+		_state_timer = fire_interval
+	if is_inside_tree():
+		remove_from_group("hostile_enemy")
+		remove_from_group("friendly_enemy")
+		add_to_group("friendly_enemy" if value else "hostile_enemy")
+		if value:
+			_apply_friendly_visuals()
+
+
+func _apply_friendly_visuals() -> void:
+	_body_base_color = Color(0.2, 0.75, 0.3)
+	_eye_base_color = Color(0.4, 1.0, 0.5)
+	if _body_mesh != null:
+		var m := _body_mesh.material_override as StandardMaterial3D
+		if m != null:
+			m.albedo_color = _body_base_color
+			if m.emission_enabled:
+				m.emission = _body_base_color
+	if _eye_mesh != null:
+		var em := _eye_mesh.material_override as StandardMaterial3D
+		if em != null:
+			em.albedo_color = _eye_base_color
+			if em.emission_enabled:
+				em.emission = _eye_base_color
+
+
+func apply_slow(delta_count: int) -> void:
+	_slow_count = max(0, _slow_count + delta_count)
+
+
+func is_dead() -> bool:
+	return _dead
 
 
 func _physics_process(delta: float) -> void:
@@ -73,12 +121,16 @@ func _physics_process(delta: float) -> void:
 		return
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group("player")
-		if _player == null:
-			return
+	_target = _select_target()
+	if _target == null:
+		return
 
-	_aim_at_player(delta)
+	var slow_factor: float = 0.25 if _slow_count > 0 else 1.0
+	var dt: float = delta * slow_factor
 
-	_state_timer -= delta
+	_aim_at_target(dt)
+
+	_state_timer -= dt
 	match _state:
 		State.COOLDOWN:
 			if _state_timer <= 0.0:
@@ -89,18 +141,62 @@ func _physics_process(delta: float) -> void:
 				_fire_laser()
 
 
-func _aim_at_player(delta: float) -> void:
-	var diff := _player.global_position - global_position
-	diff.y = 0.0
-	if diff.length_squared() < 0.0001:
+func _select_target() -> Node3D:
+	if is_friendly:
+		return _find_closest_hostile()
+	# Hostile turret: prefer nearest decoy in range, else player.
+	var closest_decoy: Node3D = null
+	var closest_dist: float = INF
+	for d in get_tree().get_nodes_in_group("decoy"):
+		if not is_instance_valid(d):
+			continue
+		var dist: float = global_position.distance_to(d.global_position)
+		if dist <= d.aggro_radius and dist < closest_dist:
+			closest_decoy = d
+			closest_dist = dist
+	if closest_decoy != null:
+		return closest_decoy
+	return _player
+
+
+func _find_closest_hostile() -> Node3D:
+	var closest: Node3D = null
+	var best: float = INF
+	for h in get_tree().get_nodes_in_group("hostile_enemy"):
+		if not is_instance_valid(h) or h == self:
+			continue
+		if h.has_method("is_dead") and h.is_dead():
+			continue
+		var dist: float = global_position.distance_to(h.global_position)
+		if dist < best:
+			closest = h
+			best = dist
+	return closest
+
+
+func _aim_at_target(delta: float) -> void:
+	if _target == null:
 		return
-	var target_yaw := atan2(-diff.x, -diff.z)
-	var current_yaw := rotation.y
-	var delta_yaw := wrapf(target_yaw - current_yaw, -PI, PI)
+	var aim_origin: Vector3 = global_position + Vector3(0, MUZZLE_HEIGHT, 0)
+	var diff := _target.global_position - aim_origin
+	var horiz_len := sqrt(diff.x * diff.x + diff.z * diff.z)
 	var step := aim_speed * delta
-	if absf(delta_yaw) > step:
-		delta_yaw = signf(delta_yaw) * step
-	rotation.y = current_yaw + delta_yaw
+
+	if horiz_len > 0.001:
+		var target_yaw := atan2(-diff.x, -diff.z)
+		var current_yaw := rotation.y
+		var delta_yaw := wrapf(target_yaw - current_yaw, -PI, PI)
+		if absf(delta_yaw) > step:
+			delta_yaw = signf(delta_yaw) * step
+		rotation.y = current_yaw + delta_yaw
+
+	var target_pitch := atan2(diff.y, max(horiz_len, 0.001))
+	target_pitch = clamp(target_pitch, -PI / 2.0 + 0.05, PI / 2.0 - 0.05)
+	var current_pitch := rotation.x
+	var delta_pitch := target_pitch - current_pitch
+	if absf(delta_pitch) > step:
+		delta_pitch = signf(delta_pitch) * step
+	rotation.x = current_pitch + delta_pitch
 
 
 func _begin_charge() -> void:
@@ -156,22 +252,27 @@ func _update_warning_beam() -> void:
 func _fire_laser() -> void:
 	var from := _muzzle_pos()
 	var dmg_hit := _raycast_aim(false)
-	if dmg_hit and dmg_hit.has("collider") and dmg_hit.collider == _player and _player.has_method("take_damage"):
-		_player.take_damage(damage, global_position)
+	if dmg_hit and dmg_hit.has("collider"):
+		var c = dmg_hit.collider
+		if c == _target and c != null and c.has_method("take_damage"):
+			if c.is_in_group("player"):
+				c.take_damage(damage, global_position)
+			else:
+				c.take_damage(damage)
 	_spawn_shot_beam(from, _visual_endpoint())
 	_clear_warning_beam()
 	_state = State.COOLDOWN
 	_state_timer = fire_interval
 
 
-func _raycast_aim(exclude_player: bool) -> Dictionary:
+func _raycast_aim(exclude_target: bool) -> Dictionary:
 	var from := _muzzle_pos()
 	var dir := -global_transform.basis.z
 	var endpoint := from + dir * sight_range
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsRayQueryParameters3D.create(from, endpoint)
-	if exclude_player and _player != null:
-		query.exclude = [self, _player]
+	if exclude_target and _target != null:
+		query.exclude = [self, _target]
 	else:
 		query.exclude = [self]
 	return space.intersect_ray(query)
@@ -185,7 +286,7 @@ func _visual_endpoint() -> Vector3:
 
 
 func _muzzle_pos() -> Vector3:
-	return global_position + Vector3(0, MUZZLE_HEIGHT, 0)
+	return global_position + global_transform.basis.y * MUZZLE_HEIGHT
 
 
 func _spawn_shot_beam(from: Vector3, to: Vector3) -> void:
@@ -240,6 +341,8 @@ func _spawn_damage_number(amount: int) -> void:
 
 
 func _become_wreckage() -> void:
+	collision_layer = 0
+	collision_mask = 0
 	if _body_mesh != null:
 		var m := _body_mesh.material_override as StandardMaterial3D
 		if m != null:

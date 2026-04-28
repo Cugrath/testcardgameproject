@@ -6,11 +6,15 @@ const JUMP_PAD_SCENE := preload("res://scenes/jump_pad.tscn")
 const HEALTH_PACK_SCENE := preload("res://scenes/health_pack.tscn")
 const BAT_SCRIPT := preload("res://scripts/enemy_bat.gd")
 const AMMO_CRATE_SCRIPT := preload("res://scripts/ammo_crate.gd")
+const EXPLOSIVE_BARREL_SCRIPT := preload("res://scripts/explosive_barrel.gd")
+const TIME_SLOW_BUBBLE_SCRIPT := preload("res://scripts/time_slow_bubble.gd")
+const GRAPPLING_HOOK_ANCHOR_SCRIPT := preload("res://scripts/grappling_hook_anchor.gd")
+const DECOY_PLAYER_SCRIPT := preload("res://scripts/decoy_player.gd")
 
 const CELL_SIZE: float = 2.0
 const STEP_HEIGHT: float = 1.2
-const WALL_MIN_HEIGHT: float = 4.0
-const WALL_JUMP_MARGIN: float = 6.5
+const WALL_MIN_HEIGHT: float = 25.0
+const WALL_JUMP_MARGIN: float = 20.0
 const WALL_THICK: float = 0.5
 const FLOOR_BOTTOM_Y: float = -1.0
 const BAT_ALTITUDE_OFFSET: float = 6.0
@@ -25,6 +29,10 @@ const BAT_ALTITUDE_OFFSET: float = 6.0
 @onready var rifle_label: Label = $UI/AmmoPanel/RifleLabel
 @onready var shotgun_bar: ProgressBar = $UI/AmmoPanel/ShotgunBar
 @onready var shotgun_label: Label = $UI/AmmoPanel/ShotgunLabel
+@onready var ui: CanvasLayer = $UI
+
+var _hp_bar: ProgressBar
+var _battle_result_label: Label
 
 const FLASH_PEAK: float = 0.45
 const FLASH_DECAY: float = 2.5
@@ -37,16 +45,135 @@ var _bat_altitude: float = 6.0
 var _arena_half_x: float = 15.0
 var _arena_half_z: float = 15.0
 var _ended: bool = false
+var _current_wave_index: int = -1
+var _wave_label: Label
+var _turret_cells: Dictionary = {}
 
 
 func _ready() -> void:
 	_build_arena()
+	_build_extra_ui()
 	_spawn_player()
-	_spawn_enemies()
-	_spawn_bats()
 	_spawn_modifiers()
 	_refresh_ui()
-	status_label.text = "Kill all enemies. WASD move, Space jump, LMB rifle, RMB shotgun, V melee, Esc release mouse."
+	status_label.text = "Kill all enemies. WASD move, Space jump, LMB rifle, RMB shotgun, V melee, Q grapple, Esc release mouse."
+	_current_wave_index = 0
+	_spawn_wave(0)
+	if not _has_alive_hostile():
+		await _advance_wave()
+
+
+func _build_extra_ui() -> void:
+	if hp_label != null:
+		hp_label.visible = false
+
+	_wave_label = Label.new()
+	_wave_label.add_theme_font_size_override("font_size", 56)
+	_wave_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+	_wave_label.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0))
+	_wave_label.add_theme_constant_override("outline_size", 12)
+	_wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_wave_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_wave_label.anchor_left = 0.0
+	_wave_label.anchor_top = 0.0
+	_wave_label.anchor_right = 1.0
+	_wave_label.anchor_bottom = 0.0
+	_wave_label.offset_top = 60.0
+	_wave_label.offset_bottom = 140.0
+	_wave_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wave_label.visible = false
+	ui.add_child(_wave_label)
+
+	_hp_bar = ProgressBar.new()
+	_hp_bar.show_percentage = false
+	_hp_bar.anchor_left = 0.0
+	_hp_bar.anchor_top = 0.0
+	_hp_bar.anchor_right = 0.0
+	_hp_bar.anchor_bottom = 0.0
+	_hp_bar.offset_left = 20.0
+	_hp_bar.offset_top = 22.0
+	_hp_bar.offset_right = 260.0
+	_hp_bar.offset_bottom = 44.0
+	_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.25, 0.85, 0.35)
+	fill.set_corner_radius_all(2)
+	_hp_bar.add_theme_stylebox_override("fill", fill)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.15, 0.15, 0.15, 0.85)
+	bg.set_corner_radius_all(2)
+	_hp_bar.add_theme_stylebox_override("background", bg)
+	ui.add_child(_hp_bar)
+
+	_battle_result_label = Label.new()
+	_battle_result_label.add_theme_font_size_override("font_size", 96)
+	_battle_result_label.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0))
+	_battle_result_label.add_theme_constant_override("outline_size", 16)
+	_battle_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_battle_result_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_battle_result_label.anchor_left = 0.0
+	_battle_result_label.anchor_top = 0.0
+	_battle_result_label.anchor_right = 1.0
+	_battle_result_label.anchor_bottom = 1.0
+	_battle_result_label.offset_top = -120.0
+	_battle_result_label.offset_bottom = -120.0
+	_battle_result_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_battle_result_label.visible = false
+	ui.add_child(_battle_result_label)
+
+
+func _show_battle_result(text: String, color: Color) -> void:
+	if _battle_result_label == null:
+		return
+	_battle_result_label.text = text
+	_battle_result_label.add_theme_color_override("font_color", color)
+	_battle_result_label.visible = true
+	if status_label != null:
+		status_label.text = ""
+
+
+func _show_wave_indicator(num: int, total: int) -> void:
+	if _wave_label == null:
+		return
+	if total > 1:
+		_wave_label.text = "Wave %d / %d" % [num, total]
+	else:
+		_wave_label.text = "Wave %d" % num
+	_wave_label.modulate = Color(1, 1, 1, 1)
+	_wave_label.visible = true
+	var tw := create_tween()
+	tw.tween_interval(1.5)
+	tw.tween_property(_wave_label, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(func() -> void: if _wave_label != null: _wave_label.visible = false)
+
+
+func _has_alive_hostile() -> bool:
+	for t in _turrets:
+		if is_instance_valid(t) and t.hp > 0:
+			return true
+	for b in _bats:
+		if is_instance_valid(b) and b.hp > 0:
+			return true
+	return false
+
+
+func _advance_wave() -> void:
+	while true:
+		var next_index: int = _current_wave_index + 1
+		if next_index >= GameState.current_waves.size():
+			_ended = true
+			GameState.save_player_stats(_player)
+			_show_battle_result("BATTLE WON", Color(1, 0.95, 0.4))
+			await get_tree().create_timer(1.5).timeout
+			GameState.end_fight_phase()
+			return
+		_current_wave_index = next_index
+		await get_tree().create_timer(1.0).timeout
+		if _ended:
+			return
+		_spawn_wave(next_index)
+		if _has_alive_hostile():
+			return
 
 
 func _process(delta: float) -> void:
@@ -170,6 +297,7 @@ func _spawn_player() -> void:
 	spawn_root.add_child(_player)
 	_player.died.connect(_on_player_died)
 	_player.damaged.connect(_on_player_damaged)
+	GameState.apply_to_player(_player)
 
 
 func _on_player_damaged(_amount: int, _source_pos: Vector3) -> void:
@@ -190,37 +318,95 @@ func _player_facing_cell(room: RoomShape) -> Vector2i:
 	return Vector2i(7, 12)
 
 
-func _spawn_enemies() -> void:
+func _spawn_wave(index: int) -> void:
+	if index < 0 or index >= GameState.current_waves.size():
+		return
 	_turrets.clear()
+	_bats.clear()
+	var wave: Dictionary = GameState.current_waves[index]
+	var turret_cells: Array = wave.get("turret_cells", [])
+	var bat_cells: Array = wave.get("bat_cells", [])
 	var room: RoomShape = GameState.current_room
-	var spawns: Array[Vector2i] = GameState.current_enemy_spawns.duplicate()
-	if spawns.is_empty() and GameState.current_bat_spawns.is_empty() and room != null and room.is_valid(room.enemy_spawn_cell):
-		spawns.append(room.enemy_spawn_cell)
-	for cell in spawns:
+	if index == 0 and turret_cells.is_empty() and bat_cells.is_empty() and room != null and room.is_valid(room.enemy_spawn_cell):
+		turret_cells = [room.enemy_spawn_cell]
+	var converter_cells: Dictionary = _collect_converter_cells()
+	for cell in turret_cells:
+		if _turret_cells.has(cell):
+			var prev = _turret_cells[cell]
+			if is_instance_valid(prev):
+				prev.queue_free()
+			_turret_cells.erase(cell)
 		var enemy: EnemyTurret = ENEMY_SCENE.instantiate()
 		enemy.position = _cell_to_world(cell)
+		var friendly := converter_cells.has(cell)
+		if friendly:
+			enemy.set_friendly(true)
 		spawn_root.add_child(enemy)
-		enemy.died.connect(_on_enemy_died)
-		_turrets.append(enemy)
-
-
-func _spawn_bats() -> void:
-	_bats.clear()
-	for cell in GameState.current_bat_spawns:
+		_turret_cells[cell] = enemy
+		if not friendly:
+			enemy.died.connect(_on_enemy_died)
+			_turrets.append(enemy)
+	for cell in bat_cells:
 		var bat = BAT_SCRIPT.new()
-		bat.position = _cell_xz(cell) + Vector3(0, _bat_altitude, 0)
+		var jitter := Vector3(randf_range(-0.7, 0.7), randf_range(-0.4, 0.4), randf_range(-0.7, 0.7))
+		bat.position = _cell_xz(cell) + Vector3(0, _bat_altitude, 0) + jitter
+		var friendly := converter_cells.has(cell)
+		if friendly:
+			bat.set_friendly(true)
 		spawn_root.add_child(bat)
-		bat.died.connect(_on_enemy_died)
-		_bats.append(bat)
+		if not friendly:
+			bat.died.connect(_on_enemy_died)
+			_bats.append(bat)
+	_show_wave_indicator(index + 1, GameState.current_waves.size())
+
+
+func _collect_converter_cells() -> Dictionary:
+	var d: Dictionary = {}
+	for mod in GameState.queued_modifiers:
+		if int(mod.get("type", -1)) == CardData.EffectType.ENEMY_CONVERTER:
+			for c in mod.get("cells", []):
+				d[c] = true
+	return d
 
 
 func _spawn_modifiers() -> void:
 	for mod in GameState.queued_modifiers:
 		var cells: Array = mod.get("cells", [])
 		var effect_type: int = int(mod.get("type", -1))
-		for c in cells:
-			var pos := _cell_to_world(c)
-			_spawn_one(effect_type, pos)
+		var shape_mode: int = int(mod.get("shape_mode", 0))
+		if shape_mode == CardData.ShapeMode.LINE and cells.size() > 1:
+			_spawn_line(effect_type, cells)
+		else:
+			for c in cells:
+				var pos := _cell_to_world(c)
+				_spawn_one(effect_type, pos)
+
+
+func _spawn_line(effect_type: int, cells: Array) -> void:
+	var n: int = cells.size()
+	if n < 2:
+		if n == 1:
+			_spawn_one(effect_type, _cell_to_world(cells[0]))
+		return
+	var first_world: Vector3 = _cell_to_world(cells[0])
+	var last_world: Vector3 = _cell_to_world(cells[n - 1])
+	var center: Vector3 = (first_world + last_world) * 0.5
+	var step: float = first_world.distance_to(_cell_to_world(cells[1]))
+	var span: float = step * float(n - 1) + CELL_SIZE
+	var dx: float = last_world.x - first_world.x
+	var dz: float = last_world.z - first_world.z
+	var rot_y: float = atan2(-dz, dx)
+	match effect_type:
+		CardData.EffectType.COVER:
+			var wall := _make_static_box(Vector3(span, 2.0, 0.4), Color(0.5, 0.3, 0.1))
+			wall.position = center + Vector3(0, 1.0, 0)
+			wall.rotation.y = rot_y
+			modifiers_root.add_child(wall)
+		CardData.EffectType.PLATFORM:
+			var p := _make_static_box(Vector3(span, 0.4, CELL_SIZE), Color(0.6, 0.6, 0.65))
+			p.position = center + Vector3(0, 3.0, 0)
+			p.rotation.y = rot_y
+			modifiers_root.add_child(p)
 
 
 func _spawn_one(effect_type: int, pos: Vector3) -> void:
@@ -246,6 +432,24 @@ func _spawn_one(effect_type: int, pos: Vector3) -> void:
 			crate.crate_type = randi() % 3
 			crate.position = pos + Vector3(0, 0.5, 0)
 			modifiers_root.add_child(crate)
+		CardData.EffectType.EXPLOSIVE_BARREL:
+			var b = EXPLOSIVE_BARREL_SCRIPT.new()
+			b.position = pos
+			modifiers_root.add_child(b)
+		CardData.EffectType.TIME_SLOW_BUBBLE:
+			var bub = TIME_SLOW_BUBBLE_SCRIPT.new()
+			bub.position = pos + Vector3(0, 2.0, 0)
+			modifiers_root.add_child(bub)
+		CardData.EffectType.GRAPPLING_HOOK:
+			var anchor = GRAPPLING_HOOK_ANCHOR_SCRIPT.new()
+			anchor.position = pos + Vector3(0, 5.0, 0)
+			modifiers_root.add_child(anchor)
+		CardData.EffectType.DECOY_PLAYER:
+			var d = DECOY_PLAYER_SCRIPT.new()
+			d.position = pos
+			modifiers_root.add_child(d)
+		CardData.EffectType.ENEMY_CONVERTER:
+			pass
 
 
 func _make_platform() -> StaticBody3D:
@@ -276,17 +480,21 @@ func _make_static_box(size: Vector3, color: Color) -> StaticBody3D:
 
 func _refresh_ui() -> void:
 	if _player and is_instance_valid(_player):
-		hp_label.text = "HP: %d / %d" % [_player.hp, _player.max_hp]
+		if _hp_bar != null:
+			_hp_bar.max_value = max(_player.max_hp, 1)
+			_hp_bar.value = _player.hp
 		_update_ammo_ui()
-	var turrets_alive: int = 0
+	var turrets_total: int = _turrets.size()
+	var bats_total: int = _bats.size()
+	var turrets_killed: int = 0
 	for t in _turrets:
-		if is_instance_valid(t) and t.hp > 0:
-			turrets_alive += 1
-	var bats_alive: int = 0
+		if not is_instance_valid(t) or t.hp <= 0:
+			turrets_killed += 1
+	var bats_killed: int = 0
 	for b in _bats:
-		if is_instance_valid(b) and b.hp > 0:
-			bats_alive += 1
-	enemy_hp_label.text = "Turrets: %d / %d   Bats: %d / %d" % [turrets_alive, _turrets.size(), bats_alive, _bats.size()]
+		if not is_instance_valid(b) or b.hp <= 0:
+			bats_killed += 1
+	enemy_hp_label.text = "Turrets killed: %d / %d   Bats killed: %d / %d" % [turrets_killed, turrets_total, bats_killed, bats_total]
 
 
 func _update_ammo_ui() -> void:
@@ -308,8 +516,8 @@ func _on_player_died() -> void:
 	if _ended:
 		return
 	_ended = true
-	status_label.text = "You died — back to cards in 2s..."
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	GameState.save_player_stats(_player)
+	_show_battle_result("BATTLE LOST", Color(1, 0.4, 0.4))
 	await get_tree().create_timer(2.0).timeout
 	GameState.end_fight_phase()
 
@@ -317,17 +525,9 @@ func _on_player_died() -> void:
 func _on_enemy_died() -> void:
 	if _ended:
 		return
-	for t in _turrets:
-		if is_instance_valid(t) and t.hp > 0:
-			return
-	for b in _bats:
-		if is_instance_valid(b) and b.hp > 0:
-			return
-	_ended = true
-	status_label.text = "All enemies destroyed — back to cards in 1.5s..."
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	await get_tree().create_timer(1.5).timeout
-	GameState.end_fight_phase()
+	if _has_alive_hostile():
+		return
+	await _advance_wave()
 
 
 func _exit_tree() -> void:

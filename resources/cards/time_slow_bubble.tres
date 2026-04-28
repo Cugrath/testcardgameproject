@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"time_slow_bubble"
+display_name = "Time Slow Bubble"
+description = "Persistent zone that slows enemies and their projectiles to 25% speed."
+cost = 2
+effect_type = 6
+effect_amount = 1
+rarity = 1

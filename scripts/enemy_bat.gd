@@ -1,5 +1,5 @@
 class_name EnemyBat
-extends Area3D
+extends CharacterBody3D
 
 signal died
 
@@ -9,20 +9,58 @@ const DAMAGE_NUMBER_SCRIPT := preload("res://scripts/damage_number.gd")
 @export var speed: float = 6.0
 @export var contact_damage: int = 7
 @export var contact_radius: float = 1.2
+@export var hover_height: float = 4.0
+@export var swoop_near: float = 2.0
+@export var swoop_far: float = 6.0
+@export var attack_cooldown_duration: float = 0.6
 
 var hp: int
 var _player: Node3D
+var _target: Node3D
 var _dead: bool = false
 var _body_mat: StandardMaterial3D
+var is_friendly: bool = false
+var _slow_count: int = 0
+var _attack_cooldown: float = 0.0
 
 
 func _ready() -> void:
 	hp = max_hp
 	add_to_group("enemy")
-	monitoring = true
-	monitorable = true
+	add_to_group("friendly_enemy" if is_friendly else "hostile_enemy")
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	_build_visuals()
-	body_entered.connect(_on_body_entered)
+	if is_friendly:
+		_apply_friendly_visuals()
+
+
+func set_friendly(value: bool) -> void:
+	is_friendly = value
+	if value:
+		speed = 12.0
+		contact_damage = 12
+		max_hp = 3
+		hp = max_hp
+	if is_inside_tree():
+		remove_from_group("hostile_enemy")
+		remove_from_group("friendly_enemy")
+		add_to_group("friendly_enemy" if value else "hostile_enemy")
+		if value:
+			_apply_friendly_visuals()
+
+
+func _apply_friendly_visuals() -> void:
+	if _body_mat != null:
+		_body_mat.albedo_color = Color(0.05, 0.18, 0.06)
+		_body_mat.emission = Color(0.25, 0.95, 0.35)
+
+
+func apply_slow(delta_count: int) -> void:
+	_slow_count = max(0, _slow_count + delta_count)
+
+
+func is_dead() -> bool:
+	return _dead
 
 
 func _build_visuals() -> void:
@@ -64,36 +102,93 @@ func _build_visuals() -> void:
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
+	if _attack_cooldown > 0.0:
+		_attack_cooldown -= delta
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group("player")
-		if _player == null:
-			return
-	var target: Vector3 = _player.global_position
-	var diff := target - global_position
-	var dist := diff.length()
-	if dist <= contact_radius:
-		_kamikaze()
+		if _player != null:
+			add_collision_exception_with(_player)
+	_target = _select_target()
+	if _target == null or not is_instance_valid(_target):
 		return
-	var step: float = speed * delta
-	if step >= dist:
-		global_position = target
+	var actual_target: Vector3 = _target.global_position
+	var actual_dist := global_position.distance_to(actual_target)
+	if _attack_cooldown <= 0.0 and actual_dist <= contact_radius:
+		_attack()
+
+	var move_target: Vector3
+	if _attack_cooldown > 0.0:
+		var away_x := global_position.x - actual_target.x
+		var away_z := global_position.z - actual_target.z
+		var away_len := sqrt(away_x * away_x + away_z * away_z)
+		if away_len < 0.5:
+			away_x = 1.0
+			away_z = 0.0
+			away_len = 1.0
+		move_target = global_position + Vector3(away_x / away_len * 5.0, 2.0, away_z / away_len * 5.0)
 	else:
-		global_position += diff / dist * step
+		var horiz_dx := actual_target.x - global_position.x
+		var horiz_dz := actual_target.z - global_position.z
+		var horiz_dist := sqrt(horiz_dx * horiz_dx + horiz_dz * horiz_dz)
+		var span: float = max(swoop_far - swoop_near, 0.001)
+		var t: float = clamp((horiz_dist - swoop_near) / span, 0.0, 1.0)
+		var hover_offset: float = t * hover_height
+		move_target = actual_target + Vector3(0, hover_offset, 0)
 
-
-func _kamikaze() -> void:
-	if _dead or _player == null or not is_instance_valid(_player):
+	var diff := move_target - global_position
+	var dist := diff.length()
+	if dist < 0.0001:
 		return
-	if _player.has_method("take_damage"):
-		_player.take_damage(contact_damage, global_position)
-	_die()
+	var horiz_sq := diff.x * diff.x + diff.z * diff.z
+	if horiz_sq > 0.0001:
+		look_at(move_target, Vector3.UP)
+	var slow_factor: float = 0.25 if _slow_count > 0 else 1.0
+	velocity = diff / dist * speed * slow_factor
+	move_and_slide()
 
 
-func _on_body_entered(body: Node) -> void:
-	if _dead:
+func _select_target() -> Node3D:
+	if is_friendly:
+		return _find_closest_hostile()
+	# Hostile bat: prefer nearest decoy in range, else player.
+	var closest_decoy: Node3D = null
+	var closest_dist: float = INF
+	for d in get_tree().get_nodes_in_group("decoy"):
+		if not is_instance_valid(d):
+			continue
+		var dist: float = global_position.distance_to(d.global_position)
+		if dist <= d.aggro_radius and dist < closest_dist:
+			closest_decoy = d
+			closest_dist = dist
+	if closest_decoy != null:
+		return closest_decoy
+	return _player
+
+
+func _find_closest_hostile() -> Node3D:
+	var closest: Node3D = null
+	var best: float = INF
+	for h in get_tree().get_nodes_in_group("hostile_enemy"):
+		if not is_instance_valid(h) or h == self:
+			continue
+		if h.has_method("is_dead") and h.is_dead():
+			continue
+		var dist: float = global_position.distance_to(h.global_position)
+		if dist < best:
+			closest = h
+			best = dist
+	return closest
+
+
+func _attack() -> void:
+	if _dead or _target == null or not is_instance_valid(_target):
 		return
-	if body.is_in_group("player"):
-		_kamikaze()
+	if _target.has_method("take_damage"):
+		if _target.is_in_group("player"):
+			_target.take_damage(contact_damage, global_position)
+		else:
+			_target.take_damage(contact_damage)
+	_attack_cooldown = attack_cooldown_duration
 
 
 func take_damage(amount: int) -> void:

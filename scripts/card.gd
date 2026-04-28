@@ -49,10 +49,33 @@ func _refresh() -> void:
 	else:
 		art_rect.texture = null
 		art_placeholder.visible = true
+	_apply_rarity_style()
+
+
+func _apply_rarity_style() -> void:
+	var color: Color = _rarity_color(card_data.rarity)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.13, 0.13, 0.16).lerp(color, 0.18)
+	sb.border_color = color
+	sb.border_width_top = 3
+	sb.border_width_bottom = 3
+	sb.border_width_left = 3
+	sb.border_width_right = 3
+	sb.set_corner_radius_all(6)
+	add_theme_stylebox_override("panel", sb)
+
+
+static func _rarity_color(r: int) -> Color:
+	match r:
+		CardData.Rarity.NORMAL: return Color(0.65, 0.65, 0.7)
+		CardData.Rarity.UNCOMMON: return Color(0.35, 0.85, 0.45)
+		CardData.Rarity.RARE: return Color(0.35, 0.6, 1.0)
+		CardData.Rarity.ULTRA_RARE: return Color(1.0, 0.45, 0.85)
+	return Color(0.65, 0.65, 0.7)
 
 
 func _get_drag_data(_at_position: Vector2) -> Variant:
-	if not playable or card_data == null:
+	if not playable or card_data == null or hand_index < 0:
 		return null
 	var preview := _make_drag_preview()
 	set_drag_preview(preview)

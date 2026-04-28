@@ -2,6 +2,7 @@ extends Node
 
 const CARD_PHASE_SCENE := preload("res://scenes/card_phase.tscn")
 const FIGHT_PHASE_SCENE := preload("res://scenes/fight_phase.tscn")
+const REWARD_PHASE_SCRIPT := preload("res://scripts/reward_phase.gd")
 
 @onready var phase_root: Node = $PhaseRoot
 
@@ -21,6 +22,13 @@ func _swap_phase(phase: int) -> void:
 	if _current_phase_node != null:
 		_current_phase_node.queue_free()
 		_current_phase_node = null
+
+	if phase == GameState.Phase.REWARD:
+		var node := Control.new()
+		node.set_script(REWARD_PHASE_SCRIPT)
+		_current_phase_node = node
+		phase_root.add_child(node)
+		return
 
 	var scene: PackedScene
 	match phase:

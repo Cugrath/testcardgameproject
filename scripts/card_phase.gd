@@ -1,6 +1,7 @@
 extends Control
 
 const CARD_SCENE := preload("res://scenes/card.tscn")
+const PLAYER_STATS_HUD_SCRIPT := preload("res://scripts/player_stats_hud.gd")
 
 @onready var energy_label: Label = $Layout/TopBar/EnergyLabel
 @onready var deck_label: Label = $Layout/TopBar/DeckLabel
@@ -9,11 +10,22 @@ const CARD_SCENE := preload("res://scenes/card.tscn")
 @onready var preview_aspect: AspectRatioContainer = $Layout/PlayZone/Inner/PreviewAspect
 @onready var grid: GridContainer = $Layout/PlayZone/Inner/PreviewAspect/PreviewPanel/GridMargin/Grid
 @onready var hand_container: HBoxContainer = $Layout/HandPanel/HandContainer
+@onready var bottom_bar: HBoxContainer = $Layout/BottomBar
 @onready var start_fight_button: Button = $Layout/BottomBar/StartFightButton
 @onready var room_label: Label = $Layout/PlayZone/Inner/Label
 
 var _grid_cells: Array[GridCell] = []
 var _grid_by_pos: Dictionary = {}
+var _deck_viewer: Control
+var _deck_grid: GridContainer
+var _deck_title: Label
+var _view_deck_button: Button
+var _drag_card_data: CardData = null
+var _drag_direction: int = 0
+var _hovered_cell: Vector2i = Vector2i(-1, -1)
+var _dev_button: Button
+var _dev_panel: Control
+var _dev_grid: GridContainer
 
 
 func _ready() -> void:
@@ -23,10 +35,26 @@ func _ready() -> void:
 	GameState.room_changed.connect(_on_room_changed)
 	start_fight_button.pressed.connect(_on_start_fight_pressed)
 
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_build_player_stats_hud()
+	_build_view_deck_button()
+	_build_deck_viewer()
+	_build_dev_button()
+	_build_dev_panel()
 	_apply_room(GameState.current_room)
 	_refresh_hand()
 	_refresh_status()
 	_refresh_queue_view()
+
+
+func _build_player_stats_hud() -> void:
+	var hud := HBoxContainer.new()
+	hud.set_script(PLAYER_STATS_HUD_SCRIPT)
+	hud.name = "PlayerStatsHUD"
+	hud.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var layout: VBoxContainer = $Layout
+	layout.add_child(hud)
+	layout.move_child(hud, 0)
 
 
 func _rebuild_grid_for(room: RoomShape) -> void:
@@ -60,6 +88,7 @@ func _rebuild_grid_for(room: RoomShape) -> void:
 			label.add_theme_font_size_override("font_size", _marker_font_size_for(maxi(w, h)))
 			cell.add_child(label)
 			cell.cell_drop_requested.connect(_on_cell_drop)
+			cell.cell_hover_changed.connect(_on_cell_hover_changed)
 			grid.add_child(cell)
 			_grid_cells.append(cell)
 			_grid_by_pos[cell.cell_pos] = cell
@@ -155,21 +184,331 @@ func _glyph_for(effect_type: int) -> String:
 		CardData.EffectType.HEALTH_PACK: return "+"
 		CardData.EffectType.COVER: return "B"
 		CardData.EffectType.AMMO_CRATE: return "A"
+		CardData.EffectType.EXPLOSIVE_BARREL: return "X"
+		CardData.EffectType.TIME_SLOW_BUBBLE: return "T"
+		CardData.EffectType.GRAPPLING_HOOK: return "G"
+		CardData.EffectType.DECOY_PLAYER: return "D"
+		CardData.EffectType.ENEMY_CONVERTER: return "C"
 	return "?"
 
 
 func _on_cell_drop(cell_pos: Vector2i, hand_index: int) -> void:
-	GameState.play_card_at(hand_index, cell_pos)
+	GameState.play_card_at(hand_index, cell_pos, _drag_direction)
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_DRAG_BEGIN:
-		for cell in _grid_cells:
-			cell.set_drag_active(true)
+		_start_drag_preview()
 	elif what == NOTIFICATION_DRAG_END:
-		for cell in _grid_cells:
-			cell.set_drag_active(false)
+		_end_drag_preview()
+
+
+func _start_drag_preview() -> void:
+	var data: Variant = get_viewport().gui_get_drag_data()
+	_drag_card_data = null
+	if data is Dictionary and data.has("hand_index"):
+		var idx: int = int(data["hand_index"])
+		if idx >= 0 and idx < GameState.hand.size():
+			_drag_card_data = GameState.hand[idx]
+	_drag_direction = 0
+	_hovered_cell = Vector2i(-1, -1)
+	for cell in _grid_cells:
+		cell.set_drag_active(true)
+		cell.set_shape_preview(false, true)
+
+
+func _end_drag_preview() -> void:
+	_drag_card_data = null
+	_drag_direction = 0
+	_hovered_cell = Vector2i(-1, -1)
+	for cell in _grid_cells:
+		cell.set_drag_active(false)
+		cell.set_shape_preview(false, true)
+
+
+func _input(event: InputEvent) -> void:
+	if _drag_card_data == null:
+		return
+	if not _is_line_card(_drag_card_data):
+		return
+	if event is InputEventMouseButton and event.pressed:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_drag_direction = (_drag_direction + 1) % 8
+			_refresh_shape_preview()
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_drag_direction = (_drag_direction + 7) % 8
+			_refresh_shape_preview()
+			get_viewport().set_input_as_handled()
+
+
+func _on_cell_hover_changed(pos: Vector2i, is_hovering: bool) -> void:
+	if is_hovering:
+		_hovered_cell = pos
+	elif _hovered_cell == pos:
+		_hovered_cell = Vector2i(-1, -1)
+	_refresh_shape_preview()
+
+
+func _refresh_shape_preview() -> void:
+	if _drag_card_data == null or not _is_line_card(_drag_card_data) or _hovered_cell.x < 0:
+		for c in _grid_cells:
+			c.set_shape_preview(false, true)
+		return
+	var dir_vec: Vector2i = GameState.direction_vector(_drag_direction)
+	var shape_cells: Array[Vector2i] = []
+	for i in _drag_card_data.cell_count:
+		shape_cells.append(_hovered_cell + dir_vec * i)
+	var all_valid: bool = true
+	for c in shape_cells:
+		if not GameState._is_cell_playable(c):
+			all_valid = false
+			break
+	var shape_set: Dictionary = {}
+	for c in shape_cells:
+		shape_set[c] = true
+	for cell in _grid_cells:
+		if shape_set.has(cell.cell_pos):
+			cell.set_shape_preview(true, all_valid)
+		else:
+			cell.set_shape_preview(false, true)
+
+
+func _is_line_card(data: CardData) -> bool:
+	return data != null and data.shape_mode == CardData.ShapeMode.LINE and data.cell_count > 1
+
+
+func _build_dev_button() -> void:
+	_dev_button = Button.new()
+	_dev_button.text = "Dev"
+	_dev_button.custom_minimum_size = Vector2(100, 48)
+	_dev_button.add_theme_color_override("font_color", Color(1.0, 0.55, 0.95))
+	bottom_bar.add_child(_dev_button)
+	bottom_bar.move_child(_dev_button, 0)
+	_dev_button.pressed.connect(_open_dev_panel)
+
+
+func _build_dev_panel() -> void:
+	_dev_panel = Control.new()
+	_dev_panel.name = "DevPanel"
+	_dev_panel.anchor_right = 1.0
+	_dev_panel.anchor_bottom = 1.0
+	_dev_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_dev_panel.visible = false
+	add_child(_dev_panel)
+
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0, 0, 0, 0.75)
+	backdrop.anchor_right = 1.0
+	backdrop.anchor_bottom = 1.0
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.gui_input.connect(_on_dev_backdrop_input)
+	_dev_panel.add_child(backdrop)
+
+	var center := CenterContainer.new()
+	center.anchor_right = 1.0
+	center.anchor_bottom = 1.0
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dev_panel.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(1100, 720)
+	center.add_child(panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_bottom", 20)
+	panel.add_child(margin)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	margin.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	vbox.add_child(header)
+
+	var title := Label.new()
+	title.text = "Dev — Add Any Card"
+	title.add_theme_font_size_override("font_size", 24)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+
+	var close_btn := Button.new()
+	close_btn.text = "Close"
+	close_btn.custom_minimum_size = Vector2(120, 36)
+	close_btn.pressed.connect(_close_dev_panel)
+	header.add_child(close_btn)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(scroll)
+
+	_dev_grid = GridContainer.new()
+	_dev_grid.columns = 5
+	_dev_grid.add_theme_constant_override("h_separation", 12)
+	_dev_grid.add_theme_constant_override("v_separation", 12)
+	_dev_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_dev_grid)
+
+
+func _open_dev_panel() -> void:
+	_populate_dev_panel()
+	_dev_panel.visible = true
+
+
+func _close_dev_panel() -> void:
+	_dev_panel.visible = false
+
+
+func _on_dev_backdrop_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		_close_dev_panel()
+
+
+func _populate_dev_panel() -> void:
+	for child in _dev_grid.get_children():
+		child.queue_free()
+	var cards: Array[CardData] = []
+	for p in GameState.REWARD_CARD_PATHS:
+		var res := load(p)
+		if res is CardData:
+			cards.append(res)
+	cards.sort_custom(func(a: CardData, b: CardData) -> bool: return a.display_name < b.display_name)
+	for card in cards:
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 6)
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		_dev_grid.add_child(col)
+		var view := CARD_SCENE.instantiate()
+		col.add_child(view)
+		view.set_card(card, -1)
+		var deck_btn := Button.new()
+		deck_btn.text = "+ Deck"
+		deck_btn.custom_minimum_size = Vector2(140, 28)
+		deck_btn.pressed.connect(_dev_add_to_deck.bind(card))
+		col.add_child(deck_btn)
+		var hand_btn := Button.new()
+		hand_btn.text = "+ Hand"
+		hand_btn.custom_minimum_size = Vector2(140, 28)
+		hand_btn.pressed.connect(_dev_add_to_hand.bind(card))
+		col.add_child(hand_btn)
+
+
+func _dev_add_to_deck(card: CardData) -> void:
+	GameState.add_card(card)
+
+
+func _dev_add_to_hand(card: CardData) -> void:
+	GameState.add_card_to_hand(card)
 
 
 func _on_start_fight_pressed() -> void:
 	GameState.start_fight_phase()
+
+
+func _build_view_deck_button() -> void:
+	_view_deck_button = Button.new()
+	_view_deck_button.text = "View Deck"
+	_view_deck_button.custom_minimum_size = Vector2(160, 48)
+	bottom_bar.add_child(_view_deck_button)
+	bottom_bar.move_child(_view_deck_button, 0)
+	_view_deck_button.pressed.connect(_open_deck_viewer)
+
+
+func _build_deck_viewer() -> void:
+	_deck_viewer = Control.new()
+	_deck_viewer.name = "DeckViewer"
+	_deck_viewer.anchor_right = 1.0
+	_deck_viewer.anchor_bottom = 1.0
+	_deck_viewer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_deck_viewer.visible = false
+	add_child(_deck_viewer)
+
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0, 0, 0, 0.75)
+	backdrop.anchor_right = 1.0
+	backdrop.anchor_bottom = 1.0
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.gui_input.connect(_on_backdrop_input)
+	_deck_viewer.add_child(backdrop)
+
+	var center := CenterContainer.new()
+	center.anchor_right = 1.0
+	center.anchor_bottom = 1.0
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_deck_viewer.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(960, 640)
+	center.add_child(panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_bottom", 20)
+	panel.add_child(margin)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	margin.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	vbox.add_child(header)
+
+	_deck_title = Label.new()
+	_deck_title.text = "Deck"
+	_deck_title.add_theme_font_size_override("font_size", 24)
+	_deck_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_deck_title)
+
+	var close_btn := Button.new()
+	close_btn.text = "Close"
+	close_btn.custom_minimum_size = Vector2(120, 36)
+	close_btn.pressed.connect(_close_deck_viewer)
+	header.add_child(close_btn)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(scroll)
+
+	_deck_grid = GridContainer.new()
+	_deck_grid.columns = 5
+	_deck_grid.add_theme_constant_override("h_separation", 12)
+	_deck_grid.add_theme_constant_override("v_separation", 12)
+	_deck_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_deck_grid)
+
+
+func _open_deck_viewer() -> void:
+	_populate_deck_viewer()
+	_deck_viewer.visible = true
+
+
+func _close_deck_viewer() -> void:
+	_deck_viewer.visible = false
+
+
+func _on_backdrop_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		_close_deck_viewer()
+
+
+func _populate_deck_viewer() -> void:
+	for child in _deck_grid.get_children():
+		child.queue_free()
+	var cards: Array[CardData] = GameState.full_deck()
+	cards.sort_custom(func(a: CardData, b: CardData) -> bool: return a.display_name < b.display_name)
+	if _deck_title != null:
+		_deck_title.text = "Deck (%d cards)" % cards.size()
+	for card in cards:
+		var view := CARD_SCENE.instantiate()
+		_deck_grid.add_child(view)
+		view.set_card(card, -1)

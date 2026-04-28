@@ -6,7 +6,9 @@
 script = ExtResource("1")
 id = &"cover"
 display_name = "Bunker Up"
-description = "Spawns a cover wall."
+description = "Spawns a 2-cell cover wall. Scroll to rotate."
 cost = 1
 effect_type = 3
 effect_amount = 1
+shape_mode = 1
+cell_count = 2

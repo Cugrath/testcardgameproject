@@ -2,6 +2,7 @@ class_name GridCell
 extends Panel
 
 signal cell_drop_requested(cell_pos: Vector2i, hand_index: int)
+signal cell_hover_changed(cell_pos: Vector2i, is_hovering: bool)
 
 var cell_pos: Vector2i = Vector2i.ZERO
 var occupied: bool = false
@@ -13,6 +14,8 @@ var height: int = 0
 
 var _drag_active: bool = false
 var _hovering: bool = false
+var _shape_preview_active: bool = false
+var _shape_preview_valid: bool = true
 
 var _style_idle: StyleBoxFlat
 var _style_empty_drag: StyleBoxFlat
@@ -26,6 +29,8 @@ var _style_player_spawn: StyleBoxFlat
 var _style_player_spawn_drag: StyleBoxFlat
 var _style_bat_spawn: StyleBoxFlat
 var _style_bat_spawn_drag: StyleBoxFlat
+var _style_shape_valid: StyleBoxFlat
+var _style_shape_invalid: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -49,6 +54,8 @@ func _build_styles() -> void:
 	_style_player_spawn_drag = _make_box(Color(0.20, 0.46, 0.24), Color(0.50, 1.0, 0.55))
 	_style_bat_spawn = _make_box(Color(0.36, 0.22, 0.10), Color(0.95, 0.65, 0.20))
 	_style_bat_spawn_drag = _make_box(Color(0.46, 0.30, 0.14), Color(1.0, 0.78, 0.30))
+	_style_shape_valid = _make_box(Color(0.30, 0.55, 0.30), Color(0.55, 1.0, 0.65))
+	_style_shape_invalid = _make_box(Color(0.50, 0.20, 0.22), Color(1.0, 0.45, 0.45))
 
 
 func _make_box(bg: Color, border: Color) -> StyleBoxFlat:
@@ -110,6 +117,12 @@ func set_drag_active(value: bool) -> void:
 	_refresh_style()
 
 
+func set_shape_preview(active: bool, valid: bool = true) -> void:
+	_shape_preview_active = active
+	_shape_preview_valid = valid
+	_refresh_style()
+
+
 func set_marker(text: String) -> void:
 	var m := get_node_or_null("Marker")
 	if m is Label:
@@ -121,17 +134,21 @@ func _on_mouse_entered() -> void:
 		return
 	_hovering = true
 	_refresh_style()
+	cell_hover_changed.emit(cell_pos, true)
 
 
 func _on_mouse_exited() -> void:
 	_hovering = false
 	_refresh_style()
+	cell_hover_changed.emit(cell_pos, false)
 
 
 func _refresh_style() -> void:
 	var style: StyleBoxFlat
 	if is_void:
 		style = _style_void
+	elif _shape_preview_active:
+		style = _style_shape_valid if _shape_preview_valid else _style_shape_invalid
 	elif _drag_active:
 		if occupied:
 			style = _style_occupied_drag
