@@ -81,6 +81,8 @@ var _rifle_timer: float = 0.0
 var _shotgun_timer: float = 0.0
 var _knockback_timer: float = 0.0
 var _highlighted_anchor: Node = null
+var _grapple_highlight_timer: float = 0.0
+const GRAPPLE_HIGHLIGHT_INTERVAL: float = 0.08
 var _is_grappling: bool = false
 var _grapple_target_pos: Vector3 = Vector3.ZERO
 var _dash_timer: float = 0.0
@@ -195,7 +197,10 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_update_camera_roll(delta)
 	_update_camera_fov(delta)
-	_update_grapple_highlight()
+	_grapple_highlight_timer -= delta
+	if _grapple_highlight_timer <= 0.0:
+		_update_grapple_highlight()
+		_grapple_highlight_timer = GRAPPLE_HIGHLIGHT_INTERVAL
 
 
 func _process_dash(delta: float) -> void:

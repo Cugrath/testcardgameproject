@@ -48,6 +48,7 @@ var _ended: bool = false
 var _current_wave_index: int = -1
 var _wave_label: Label
 var _turret_cells: Dictionary = {}
+var _flash_tween: Tween
 
 
 func _ready() -> void:
@@ -55,7 +56,7 @@ func _ready() -> void:
 	_build_extra_ui()
 	_spawn_player()
 	_spawn_modifiers()
-	_refresh_ui()
+	_update_enemy_count_label()
 	status_label.text = "Kill all enemies. WASD move, Space jump, LMB rifle, RMB shotgun, V melee, Q grapple, Esc release mouse."
 	_current_wave_index = 0
 	_spawn_wave(0)
@@ -176,12 +177,8 @@ func _advance_wave() -> void:
 			return
 
 
-func _process(delta: float) -> void:
-	_refresh_ui()
-	if damage_flash != null and damage_flash.color.a > 0.0:
-		var c := damage_flash.color
-		c.a = max(c.a - FLASH_DECAY * delta, 0.0)
-		damage_flash.color = c
+## _process intentionally removed; UI is signal-driven and the damage flash
+## decay runs via a Tween created in _on_player_damaged.
 
 
 func _build_arena() -> void:
@@ -203,30 +200,37 @@ func _build_floor(room: RoomShape) -> void:
 	var body := StaticBody3D.new()
 	body.name = "Floor"
 	_arena_root.add_child(body)
+	var heights: int = RoomShape.MAX_CELL_HEIGHT + 1
 	var mats: Array[StandardMaterial3D] = []
-	for h in (RoomShape.MAX_CELL_HEIGHT + 1):
+	var shapes: Array[BoxShape3D] = []
+	var meshes: Array[BoxMesh] = []
+	var center_ys: PackedFloat32Array = PackedFloat32Array()
+	center_ys.resize(heights)
+	for h in heights:
 		var m := StandardMaterial3D.new()
 		var t: float = float(h) / float(maxi(1, RoomShape.MAX_CELL_HEIGHT))
 		m.albedo_color = Color(0.3, 0.3, 0.35).lerp(Color(0.5, 0.5, 0.6), t)
 		mats.append(m)
-	for cell in room.valid_cells():
-		var ch: int = room.cell_height(cell)
-		var top_y: float = float(ch) * STEP_HEIGHT
+		var top_y: float = float(h) * STEP_HEIGHT
 		var size_y: float = top_y - FLOOR_BOTTOM_Y
-		var center_y: float = (top_y + FLOOR_BOTTOM_Y) * 0.5
+		center_ys[h] = (top_y + FLOOR_BOTTOM_Y) * 0.5
 		var box_size := Vector3(CELL_SIZE, size_y, CELL_SIZE)
-		var pos := _cell_xz(cell) + Vector3(0, center_y, 0)
-		var col := CollisionShape3D.new()
 		var col_shape := BoxShape3D.new()
 		col_shape.size = box_size
-		col.shape = col_shape
+		shapes.append(col_shape)
+		var box_mesh := BoxMesh.new()
+		box_mesh.size = box_size
+		meshes.append(box_mesh)
+	for cell in room.valid_cells():
+		var ch: int = clampi(room.cell_height(cell), 0, heights - 1)
+		var pos := _cell_xz(cell) + Vector3(0, center_ys[ch], 0)
+		var col := CollisionShape3D.new()
+		col.shape = shapes[ch]
 		col.position = pos
 		body.add_child(col)
 		var mi := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = box_size
-		mi.mesh = box
-		mi.material_override = mats[clampi(ch, 0, mats.size() - 1)]
+		mi.mesh = meshes[ch]
+		mi.material_override = mats[ch]
 		mi.position = pos
 		body.add_child(mi)
 
@@ -238,33 +242,37 @@ func _build_walls(room: RoomShape) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.4, 0.4, 0.5)
 	var wall_height: float = maxf(WALL_MIN_HEIGHT, float(room.max_height()) * STEP_HEIGHT + WALL_JUMP_MARGIN)
+	var size_x_aligned := Vector3(WALL_THICK, wall_height, CELL_SIZE)
+	var size_z_aligned := Vector3(CELL_SIZE, wall_height, WALL_THICK)
+	var shape_x := BoxShape3D.new()
+	shape_x.size = size_x_aligned
+	var shape_z := BoxShape3D.new()
+	shape_z.size = size_z_aligned
+	var mesh_x := BoxMesh.new()
+	mesh_x.size = size_x_aligned
+	var mesh_z := BoxMesh.new()
+	mesh_z.size = size_z_aligned
 	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 	for cell in room.valid_cells():
 		for d in dirs:
 			if room.is_valid(cell + d):
 				continue
-			_add_wall_segment(body, cell, d, mat, wall_height)
+			var x_aligned: bool = d.x != 0
+			var shape: BoxShape3D = shape_x if x_aligned else shape_z
+			var mesh: BoxMesh = mesh_x if x_aligned else mesh_z
+			_add_wall_segment(body, cell, d, mat, shape, mesh, wall_height)
 
 
-func _add_wall_segment(body: StaticBody3D, cell: Vector2i, dir: Vector2i, mat: Material, wall_height: float) -> void:
+func _add_wall_segment(body: StaticBody3D, cell: Vector2i, dir: Vector2i, mat: Material, shape: BoxShape3D, mesh: BoxMesh, wall_height: float) -> void:
 	var center_xz := _cell_xz(cell)
 	var off := Vector3(float(dir.x) * CELL_SIZE / 2.0, wall_height / 2.0, float(dir.y) * CELL_SIZE / 2.0)
 	var pos := center_xz + off
-	var size: Vector3
-	if dir.x != 0:
-		size = Vector3(WALL_THICK, wall_height, CELL_SIZE)
-	else:
-		size = Vector3(CELL_SIZE, wall_height, WALL_THICK)
 	var col := CollisionShape3D.new()
-	var col_shape := BoxShape3D.new()
-	col_shape.size = size
-	col.shape = col_shape
+	col.shape = shape
 	col.position = pos
 	body.add_child(col)
 	var mi := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = size
-	mi.mesh = box
+	mi.mesh = mesh
 	mi.material_override = mat
 	mi.position = pos
 	body.add_child(mi)
@@ -297,6 +305,8 @@ func _spawn_player() -> void:
 	spawn_root.add_child(_player)
 	_player.died.connect(_on_player_died)
 	_player.damaged.connect(_on_player_damaged)
+	_player.hp_changed.connect(_on_player_hp_changed)
+	_player.ammo_changed.connect(_on_player_ammo_changed)
 	GameState.apply_to_player(_player)
 
 
@@ -306,6 +316,21 @@ func _on_player_damaged(_amount: int, _source_pos: Vector3) -> void:
 	var c := damage_flash.color
 	c.a = FLASH_PEAK
 	damage_flash.color = c
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	_flash_tween = create_tween()
+	var fade_time: float = FLASH_PEAK / FLASH_DECAY
+	_flash_tween.tween_property(damage_flash, "color:a", 0.0, fade_time)
+
+
+func _on_player_hp_changed(p_hp: int, p_max_hp: int) -> void:
+	if _hp_bar != null:
+		_hp_bar.max_value = max(p_max_hp, 1)
+		_hp_bar.value = p_hp
+
+
+func _on_player_ammo_changed() -> void:
+	_update_ammo_ui()
 
 
 func _player_facing_cell(room: RoomShape) -> Vector2i:
@@ -358,6 +383,7 @@ func _spawn_wave(index: int) -> void:
 			bat.died.connect(_on_enemy_died)
 			_bats.append(bat)
 	_show_wave_indicator(index + 1, GameState.current_waves.size())
+	_update_enemy_count_label()
 
 
 func _collect_converter_cells() -> Dictionary:
@@ -478,12 +504,9 @@ func _make_static_box(size: Vector3, color: Color) -> StaticBody3D:
 	return sb
 
 
-func _refresh_ui() -> void:
-	if _player and is_instance_valid(_player):
-		if _hp_bar != null:
-			_hp_bar.max_value = max(_player.max_hp, 1)
-			_hp_bar.value = _player.hp
-		_update_ammo_ui()
+func _update_enemy_count_label() -> void:
+	if enemy_hp_label == null:
+		return
 	var turrets_total: int = _turrets.size()
 	var bats_total: int = _bats.size()
 	var turrets_killed: int = 0
@@ -523,6 +546,7 @@ func _on_player_died() -> void:
 
 
 func _on_enemy_died() -> void:
+	_update_enemy_count_label()
 	if _ended:
 		return
 	if _has_alive_hostile():

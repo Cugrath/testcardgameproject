@@ -4,12 +4,13 @@ This file is auto-loaded at the start of every session. It exists to bring you u
 
 ## Project pitch
 
-Single-player deckbuilding roguelike prototype in **Godot 4.6** (GL Compatibility renderer). The hook is a two-phase loop:
+Single-player deckbuilding roguelike prototype in **Godot 4.6** (GL Compatibility renderer). The hook is a three-phase loop:
 
-1. **Card phase** — drag cards from hand onto a play zone. Each card queues a 3D arena modifier (jump pad, platform, cover wall, health pack, ammo crate) into a random unused cell of a 5×5 grid preview. Energy gates plays.
-2. **Fight phase** — first-person shooter in a 20×20 arena. The 5×5 grid maps to world cells; queued modifiers spawn as real 3D props. Player vs. one stationary enemy turret with hitscan combat.
+1. **Card phase** — drag cards from hand onto the room preview grid. Each card queues a 3D arena modifier (jump pad, platform, cover wall, health pack, ammo crate, explosive barrel, time-slow bubble, grappling hook anchor, decoy player, enemy converter) into one or more cells. Multi-cell line cards (`shape_mode = LINE`) are anchored at the dragged cell and orient via mouse-wheel during drag (8 directions). Energy gates plays. Grid sizes are per-room (up to 50×50, currently 15×15 to 30×30).
+2. **Fight phase** — first-person shooter in a procedurally-built arena from the chosen room. Player vs. 1–N turrets and 1–N bats across **1–3 waves**. Combat: rifle, shotgun, melee, dash, double-jump, wall-run, grapple. HP and ammo carry over between fights inside a run.
+3. **Reward phase** — after a fight, pick one of three rolled cards (rarity-weighted), remove a card from your deck, or skip. Returns to card phase.
 
-Loop today: card → fight → card → fight (no rewards, no map, no run structure yet — those are deferred).
+Loop today: card → fight → reward → card → fight → reward → … (no map / run structure yet — that's the next big system).
 
 Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat where the cards are the level designer.
 
@@ -27,30 +28,38 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 
 ### Architecture
 
-- **Autoload `GameState`** (`scripts/game_state.gd`) owns all run state: deck, hand, discard, energy, queued modifiers, phase enum, occupied grid cells, **current room**, **current turret spawns**, **current bat spawns**. Emits `hand_changed`, `energy_changed`, `queue_changed`, `phase_changed`, `room_changed`. **Grid dimensions are now per-room** — there is no global `GRID_W`/`GRID_H` constant; each `RoomShape` reports its own `width()` and `height()` (capped at `MAX_GRID_W = MAX_GRID_H = 50`). `MIN/MAX_TURRETS = 1/3`, `MIN/MAX_BATS = 1/6`. Each card phase rolls one of three encounter compositions: turrets only / bats only / both.
-- **`Main`** (`scripts/main.gd`, scene `scenes/main.tscn`) listens to `phase_changed` and swaps in the card_phase or fight_phase scene instance.
-- **Cards are Resources** (`extends Resource`, `class_name CardData`). Stored in `resources/cards/*.tres`. Effect kind is an enum; `effect_amount` is generic.
-- **Rooms are Resources** (`extends Resource`, `class_name RoomShape`). Stored in `resources/rooms/*.tres`. ASCII `layout` field encodes shape, dimensions, AND per-cell **height**: `.` = void, `0` or `#` = floor h=0, `1` = floor h=1, `2` = floor h=2 (capped by `MAX_CELL_HEIGHT = 2`). The room's `width()`/`height()` come from the layout — count of chars per row × number of rows (trailing blank lines trimmed), capped at `MAX_GRID_W`/`MAX_GRID_H = 50`. Also has `player_spawn_cell`, `enemy_spawn_cell` (legacy single fallback) and `enemy_spawn_candidates: Array[Vector2i]`. `cell_height(cell)` and `max_height()` cached on first call. At each `start_card_phase()` GameState picks a room and rolls turret + bat spawn cells from its candidates (excluding the player spawn).
+- **Autoload `GameState`** (`scripts/game_state.gd`) owns all run state: deck/hand/discard, energy, queued modifiers, phase enum (`CARD`/`FIGHT`/`REWARD`), occupied grid cells, current room, **current waves** (`Array[Dictionary]` of `{turret_cells, bat_cells}`), `current_enemy_spawns`/`current_bat_spawns` (mirror of wave 0 for the card-phase preview), `current_reward_options`, plus carryover player stats (`player_hp`, `player_max_hp`, `player_rifle_ammo`, `player_max_rifle_ammo`, `player_shotgun_ammo`, `player_max_shotgun_ammo`). Emits `hand_changed`, `energy_changed`, `queue_changed`, `phase_changed`, `room_changed`, `player_stats_changed`. Constants: `HAND_SIZE = 5`, `max_energy = 3`, `MIN/MAX_TURRETS = 1/3`, `MIN/MAX_BAT_CLUSTERS = 1/2` × `MIN/MAX_BATS_PER_CLUSTER = 1/3`, `MIN/MAX_WAVES = 1/3`, `REWARD_OPTION_COUNT = 3`, `RARITY_WEIGHTS = [10, 5, 2, 1]` (Normal/Uncommon/Rare/UltraRare). **Grid dimensions are per-room** — each `RoomShape` reports its own `width()`/`height()` capped at 50.
+- **`Main`** (`scripts/main.gd`, scene `scenes/main.tscn`) listens to `phase_changed` and swaps in the card_phase, fight_phase, or reward_phase node. Reward phase uses a script-only `Control` (`reward_phase.gd`) with no .tscn — instantiated directly via `set_script`.
+- **Cards are Resources** (`extends Resource`, `class_name CardData`). Stored in `resources/cards/*.tres`. Fields: `cost`, `effect_type` (`EffectType` enum, 10 values), `effect_amount`, `rarity` (`Rarity` enum: `NORMAL`/`UNCOMMON`/`RARE`/`ULTRA_RARE`), `shape_mode` (`SCATTER` or `LINE`), `cell_count` (used by LINE cards to set the line length).
+- **Rooms are Resources** (`extends Resource`, `class_name RoomShape`). Stored in `resources/rooms/*.tres`. ASCII `layout` field encodes shape, dimensions, AND per-cell **height**: `.` = void, `0` or `#` = floor h=0, `1` = floor h=1, `2` = floor h=2 (capped by `MAX_CELL_HEIGHT = 2`). `width()`/`height()` come from the layout itself, capped at `MAX_GRID_W`/`MAX_GRID_H = 50`. Also has `player_spawn_cell`, `enemy_spawn_cell` (legacy single fallback) and `enemy_spawn_candidates: Array[Vector2i]`. `cell_height(cell)` and `max_height()` cached on first call. At each `start_card_phase()` GameState picks a room and rolls a **wave plan** — 1–3 waves, each with non-overlapping turret/bat cells across all waves combined.
 
 ### Files (scripts)
 
 | File | Role |
 |---|---|
-| `scripts/game_state.gd` | Autoload singleton — deck/hand/discard, energy, queued mods, phase, grid occupancy, current_room, current_enemy_spawns, current_bat_spawns. HAND_SIZE=5, max_energy=3, MIN/MAX_TURRETS=1/3, MIN/MAX_BATS=1/6. Loads room pool, picks one at random per card phase, then `_roll_spawns()` does a 3-way roll (turrets only / bats only / both) and samples non-overlapping cells from `candidate_enemy_spawns()`. **No grid-size constants here** — relies on `current_room.width()`/`height()` for cell validity. |
-| `scripts/room_shape.gd` | `RoomShape` Resource. ASCII `layout` encodes shape, dimensions, and height — `.` = void, `0` / `#` = h=0, `1` = h=1, `2` = h=2 (cap `MAX_CELL_HEIGHT = 2`). `width()` and `height()` are inferred from the layout itself (longest row × non-empty rows, capped by `MAX_GRID_W = MAX_GRID_H = 50`). `valid_cells()`/`is_valid(cell)`/`cell_height(cell)`/`max_height()` cached on first call. Trailing blank layout lines are trimmed automatically so a stray newline at the end of `.tres` doesn't add a phantom row. |
-| `scripts/card_data.gd` | `CardData` Resource class. `enum EffectType { JUMP_PAD, PLATFORM, HEALTH_PACK, COVER, AMMO_CRATE }`. |
-| `scripts/main.gd` | Phase swapper. |
-| `scripts/card_phase.gd` | Card-phase Control. **Rebuilds the grid every time the room changes** — `_apply_room()` calls `_rebuild_grid_for(room)` which reads `room.width()`/`height()`, sets `grid.columns`, sets `PreviewAspect.ratio = w/h` so the preview panel matches the room's aspect, and adds one `GridCell` per cell. Marker font scales down for larger grids (`_marker_font_size_for(max_dim)`: 18→14→10→8 at thresholds 16/22/32). `_grid_by_pos: Dictionary[Vector2i, GridCell]` is used for cell lookup so neither `_refresh_queue_view()` nor any other path needs row-major index math. Paints queued mod glyphs, enemy-spawn "E", bat-spawn "v", player-spawn "P". |
-| `scripts/card.gd` | `CardView`. PanelContainer with drag. Recursively sets child `mouse_filter = IGNORE` so drag fires from anywhere on the card. |
-| `scripts/grid_cell.gd` | `GridCell` (Panel). One drop target per grid cell. Styles: idle / empty-drag / hover / occupied / occupied-drag / void / enemy-spawn (red) / bat-spawn (orange) / player-spawn (green) plus drag variants. `set_height(value)` sets `modulate = Color(1 + 0.28*h, ...)` so raised cells glow brighter. Emits `cell_drop_requested(cell_pos, hand_index)` on drop. |
+| `scripts/game_state.gd` | Autoload singleton. Deck/hand/discard, energy, queued mods, three-phase enum (`CARD`/`FIGHT`/`REWARD`), grid occupancy, current_room, **current_waves** + first-wave mirror in `current_enemy_spawns`/`current_bat_spawns` (used by the card preview), `current_reward_options`, carryover player stats. Loads room pool + reward card pool. `_roll_spawns()` builds a `randi_range(MIN_WAVES, MAX_WAVES)` wave plan via `_roll_wave()` (3-way turrets-only/bats-only/both roll, drawing from `candidate_enemy_spawns()` minus player spawn minus cells used by other waves). Reward roll: `_weighted_pick_card()` uses `RARITY_WEIGHTS` for biased sampling without replacement. `play_card_at(idx, anchor, direction = 0)` handles both LINE and SCATTER cards (LINE walks `direction_vector(d)` × `cell_count` from anchor, SCATTER drops first cell at anchor and scatters the rest randomly). `save_player_stats(player)` snapshots HP/ammo at fight end (full-heal on death so reward phase still gets HUD); `apply_to_player(player)` writes them back at next fight start. |
+| `scripts/room_shape.gd` | `RoomShape` Resource. ASCII `layout` encodes shape, dimensions, and height — `.` = void, `0` / `#` = h=0, `1` = h=1, `2` = h=2 (cap `MAX_CELL_HEIGHT = 2`). `width()`/`height()` inferred from the layout (longest row × non-empty rows, capped by `MAX_GRID_W = MAX_GRID_H = 50`). `valid_cells()`/`is_valid(cell)`/`cell_height(cell)`/`max_height()` cached on first call. Trailing blank layout lines are trimmed automatically. |
+| `scripts/card_data.gd` | `CardData` Resource class. `EffectType { JUMP_PAD, PLATFORM, HEALTH_PACK, COVER, AMMO_CRATE, EXPLOSIVE_BARREL, TIME_SLOW_BUBBLE, GRAPPLING_HOOK, DECOY_PLAYER, ENEMY_CONVERTER }`. `Rarity { NORMAL, UNCOMMON, RARE, ULTRA_RARE }`. `ShapeMode { SCATTER, LINE }`. `cell_count` is used by LINE cards (e.g. cover_3 = 3 cells in a line). `effect_label()` returns the short tag for the queue marker. |
+| `scripts/main.gd` | Phase swapper. Card and Fight phases instantiate scenes; Reward phase instantiates a script-only `Control` (`reward_phase.gd`) — no .tscn for it. |
+| `scripts/card_phase.gd` | Card-phase Control. **Rebuilds the grid every time the room changes** — `_apply_room()` calls `_rebuild_grid_for(room)`, sets `grid.columns = w`, `PreviewAspect.ratio = w/h`, adds one `GridCell` per cell. Marker font scales down for larger grids (`_marker_font_size_for(max_dim)`: 18→14→10→8 at thresholds 16/22/32). `_grid_by_pos: Dictionary[Vector2i, GridCell]` lookup. **Drag-time line-card rotation:** while a `LINE` card is being dragged, mouse-wheel up/down rotates `_drag_direction` through 8 compass directions; `_refresh_shape_preview()` paints the projected line of cells with green/red tint based on validity. Builds three overlay UIs at startup: `_view_deck_button` opens a deck viewer (`_build_deck_viewer` / `_populate_deck_viewer`), `_dev_button` opens a dev panel (`_build_dev_panel` / `_populate_dev_panel`) with `+ Deck` / `+ Hand` buttons for every card in `REWARD_CARD_PATHS`, and a top-left `PlayerStatsHUD` instance. Paints queued-mod glyphs, enemy-spawn "E", bat-spawn "v", player-spawn "P". |
+| `scripts/card.gd` | `CardView`. PanelContainer with drag. Recursively sets child `mouse_filter = IGNORE` so drag fires from anywhere on the card. Header shows cost + name; rarity is reflected via colored frame styleboxes. |
+| `scripts/grid_cell.gd` | `GridCell` (Panel). One drop target per grid cell. Styles: idle / empty-drag / hover / occupied / occupied-drag / void / enemy-spawn (red) / bat-spawn (orange) / player-spawn (green) / shape-preview valid (bright green) / shape-preview invalid (red). `set_height(value)` brightens raised cells. Emits `cell_drop_requested(cell_pos, hand_index)` on drop and `cell_hover_changed(pos, hovering)` so card_phase can drive the line-shape preview. |
 | `scripts/play_zone.gd` | Background panel only — no drop logic. Drops land on `GridCell` instances. |
-| `scripts/fight_phase.gd` | Fight-phase controller. `CELL_SIZE = 2.0`, `STEP_HEIGHT = 1.2`. **Arena dimensions are dynamic** — `_build_arena()` reads `room.width()`/`height()` and sets `_arena_half_x = w * CELL/2`, `_arena_half_z = h * CELL/2`, used by `_cell_xz()`. So a 30×30 stadium is 60m×60m, a 15×15 room is 30m×30m, etc. `_build_floor()` creates one box per valid cell extending from `FLOOR_BOTTOM_Y = -1.0` up to `cell_height * STEP_HEIGHT`, so the side faces of taller cells form natural step walls; tints lerp slightly lighter with height. `_build_walls()` scales perimeter wall height to `max(4.0, max_h * 1.2 + 6.5)` so a double jump from the tallest platform can't escape. `_cell_to_world(cell)` returns the cell-top y; player, turret, modifier spawns all reuse it. `_spawn_bats()` spawns each bat at `_cell_xz(cell) + Vector3(0, max_h*STEP + 6.0, 0)`. UI label shows "Turrets: N / M   Bats: N / M". `_on_enemy_died` walks both `_turrets` and `_bats` (using `is_instance_valid` for bats since they queue_free) to decide when to end the fight. |
-| `scripts/player_controller.gd` | `PlayerController` (`CharacterBody3D`). WASD + mouse look + Esc toggle + jump + LMB rifle + RMB shotgun + V melee. `max_jumps=2` (double jump, refreshes on landing), `jump_velocity=8.57`, `jump_cut_multiplier=0.5` (release jump early for short-hop). `_fire_rifle()` is held-to-fire with `rifle_cooldown=0.15s`, `rifle_damage=20`, costs 1 rifle ammo. `_fire_shotgun()` is held-to-fire with `shotgun_cooldown=0.6s`, fires `shotgun_pellets=8` independent hitscans in a `shotgun_half_angle_deg=10°` cone, each pellet does `shotgun_damage_per_pellet=10` and spawns its own orange tracer; costs 1 shotgun ammo. Both raycasts set `collide_with_areas = true` so bats (Area3D) get hit. Ammo: `rifle_ammo` starts 30 / max 60, `shotgun_ammo` starts 8 / max 16; `add_ammo(rifle, shotgun)` clamps and emits `ammo_changed`. Melee = forward sphere overlap (range=1.0, radius=0.6) for 40 dmg, 1s cooldown, light-blue tracer. `take_damage(amount, source_pos)` applies a 6 m/s knockback + 0.18s WASD lockout. `max_hp=100`. |
-| `scripts/enemy_turret.gd` | `EnemyTurret` (`StaticBody3D`). State machine COOLDOWN(0.5s) → CHARGING(1.5s with thin warning beam) → fire damaging shot in current aim direction → COOLDOWN. Yaw lerps toward player at `aim_speed=0.5 rad/s` so dodging sideways outpaces the track. **Yaw-only — no pitch aim**, so a turret on h=2 firing at a player on h=0 (or vice versa) shoots over/under the target. Emergent vertical advantage; revisit if it becomes a problem. Damage roll uses turret's current facing at fire time. `max_hp=50`, `damage=12`, `sight_range=30`. |
-| `scripts/enemy_bat.gd` | `EnemyBat` (`Area3D`). Builds its own collider + dark sphere + glowing red eyes in `_ready`. Homes toward `_player.global_position` (no Y offset) at `speed=6.0` (player runs 8 m/s — kiteable). HP=1, dies to any pellet/bullet/melee. **Kamikaze trigger is proximity-based**: when `dist <= contact_radius (1.2m)` the bat calls `_kamikaze()` which damages the player and self-destructs. `body_entered` is a backup trigger — both paths funnel through `_kamikaze()`. Proximity is the load-bearing path because Area3D + capsule collisions can leave the bat hovering inside the player's hitbox without firing `body_entered` reliably. Phases through walls/floors (Area3D, no physics) — fine because they spawn high inside the arena and home toward the player who's also inside; the proximity check guarantees they always die on contact regardless of geometry. Damage numbers are orange. |
-| `scripts/ammo_crate.gd` | `AmmoCrate` (`Area3D`). `crate_type` is one of `TYPE_RIFLE` (yellow, +12 rifle), `TYPE_SHOTGUN` (red, +4 shotgun), or `TYPE_BOTH` (orange, +6 rifle / +2 shotgun). Type is rolled per crate at spawn time in `fight_phase._spawn_one()` (`randi() % 3`), so a single Resupply card can drop one of each. Pickup calls `body.add_ammo(...)` then `queue_free()`. |
-| `scripts/tracer.gd` | Hitscan visual. Box mesh between two world points, fades over `lifetime` (default 0.08). `setup(from, to, color, thickness?, lifetime?, energy?)`. Rifle = thin yellow (defaults). Shotgun pellets = orange, slightly thicker. Turret damaging shot = thick red. Melee = light-blue. |
-| `scripts/damage_number.gd` | Floating damage indicator. `setup(amount, world_pos, color?)` spawns a billboard `Label3D` that rises and fades over 0.9s, then queue_frees. |
+| `scripts/fight_phase.gd` | Fight-phase controller. `CELL_SIZE = 2.0`, `STEP_HEIGHT = 1.2`, `WALL_MIN_HEIGHT = 25.0`, `WALL_JUMP_MARGIN = 20.0` (taller walls now to contain dash + double-jump + grapple verticality). Arena is procedurally built from `GameState.current_room`; floor and wall meshes/shapes are now **shared per cell-height and per wall-orientation** to keep build cost flat regardless of arena size. `_spawn_modifiers()` walks `GameState.queued_modifiers` and dispatches per `EffectType` (`_spawn_one` for SCATTER, `_spawn_line` for LINE — places one big oriented box for cover/platform line cards). **Wave loop:** `_spawn_wave(index)` reads `GameState.current_waves[index]` and instantiates turrets + bats; `_advance_wave()` is `await`-driven (1.0s pause between waves), continues until `current_waves` is exhausted, then calls `_show_battle_result("BATTLE WON", …)`, snapshots player stats, waits 1.5s, calls `GameState.end_fight_phase()` (which routes to reward phase). UI: signal-driven HP bar (listens to `player.hp_changed`) and ammo panel (listens to `player.ammo_changed`); damage flash uses a Tween created in `_on_player_damaged`. `_collect_converter_cells()` reads queued ENEMY_CONVERTER cells so any spawn cell that overlaps gets `set_friendly(true)` instead of being added to the hostile list. |
+| `scripts/player_controller.gd` | `PlayerController` (`CharacterBody3D`). Movement: WASD + mouse look + Esc toggle + Space jump (double-jump, jump-cut on release) + LMB rifle + RMB shotgun + V melee + Shift dash + Q grapple. **Dash:** `dash_speed = 28`, `dash_duration = 0.18s`, `dash_cooldown = 0.8s`; **dash-jump** is the high-mobility combo — pressing jump during a dash extends `_dash_timer` to `dash_jump_extend_to = 0.35s` and multiplies horizontal speed by `dash_jump_speed_mult = 1.4`, gravity re-enables so it arcs. **Wall-run:** entered automatically when airborne + above `wallrun_min_speed = 4.0` + side-raycast hits a near-vertical wall; tilts camera by `wallrun_camera_tilt_deg = 10°` and slowly climbs at `wallrun_climb_speed = 1.5`; jump while wall-running is a wall-jump that pushes off the wall normal. **Grapple:** Q toggles. While not grappling, a forward raycast at `grapple_range = 50` highlights nearby `grapple_anchor`-group nodes (throttled to 0.08s). Pressing Q grapples to the highlighted anchor → velocity is set to `dir * grapple_speed = 30` until within `grapple_arrive_distance = 1.5`. Jump during grapple cancels and gives a fresh jump. **FOV feedback:** `_update_camera_fov()` lerps to `default + boost` based on state (dash +22, wallrun +14, grapple +18). **Combat:** rifle (held-to-fire 0.15s cooldown, 20 dmg), shotgun (0.6s, 8 pellets in 10° cone, 10 dmg/pellet), melee (`melee_range = 3.5`, `melee_cone_half_angle_deg = 45°`, 40 dmg, 0.4s cooldown — much wider arc than the original implementation, plus a procedural slash mesh visual via `melee_slash.gd`). All hitscans `collide_with_areas = true` to hit bats. Hits spawn `impact_effect.gd` blast spheres tinted yellow for surfaces, red for enemies. `take_damage(amount, source_pos)` applies knockback + `_knockback_timer = 0.18s` lockout. Emits `hp_changed`, `ammo_changed`, `damaged`, `died`. `max_hp = 100` default; carryover from `GameState` overrides on spawn. |
+| `scripts/enemy_turret.gd` | `EnemyTurret` (`StaticBody3D`). State machine COOLDOWN(0.5s) → CHARGING(1.5s warning beam) → fire → COOLDOWN. **Aims yaw + pitch** (clamped to ±~90°) at `aim_speed = 0.5 rad/s`. Targeting via `_select_target()`: hostile turrets prefer nearest decoy (in aggro radius) over player; friendly turrets target nearest hostile enemy. Targeting throttled to every 0.15s, with immediate refresh if target dies. Warning beam visual ray throttled to 10Hz (caches *distance* so the beam still pivots smoothly with the turret's current basis). `apply_slow(delta_count)` is called by `time_slow_bubble.gd` on entry/exit; nonzero `_slow_count` quarters the effective tick rate. `set_friendly(true)` makes it a green ally with stronger stats (`aim_speed = 2.5`, `charge_time = 0.5`, `damage = 20`, `sight_range = 50`). `max_hp = 50`, `damage = 12`. Death tilts the body into wreckage (collider stays as cover). |
+| `scripts/enemy_bat.gd` | `EnemyBat` (`CharacterBody3D` w/ `MOTION_MODE_FLOATING`). Builds its own collider + dark sphere + glowing red eyes. **No longer a kamikaze** — now a swooper. `attack_cooldown_duration = 0.6s`; on contact (`dist <= contact_radius = 1.2`) it bites for `contact_damage = 7`, then retreats for the cooldown, then re-engages. `swoop_far/swoop_near` define a hover ramp: at long range hovers `hover_height` above the target, dives as it gets close. Targeting same shape as turret (decoys-first via group, then player; throttled 0.15s). `apply_slow` works the same way. `set_friendly(true)` makes it a green ally with HP 3, speed 12, damage 12. HP=1 by default — dies to any hit. Damage numbers orange. |
+| `scripts/ammo_crate.gd` | `AmmoCrate` (`Area3D`). `crate_type` ∈ `TYPE_RIFLE` (yellow, +12 rifle), `TYPE_SHOTGUN` (red, +4 shotgun), `TYPE_BOTH` (orange, +6 rifle / +2 shotgun). Type rolled at spawn (`randi() % 3`). Pickup calls `body.add_ammo(...)` then `queue_free()`. |
+| `scripts/explosive_barrel.gd` | `ExplosiveBarrel` (`StaticBody3D`). HP=1, single-hit explodes. `_explode()` damages every `enemy`-group node in `radius = 6m` for `damage = 50` (one-shots most enemies), spawns an `impact_effect.gd` blast and queue_frees. Yellow-striped red cylinder visual. Triggered by player hits, NOT by other barrels chaining. |
+| `scripts/time_slow_bubble.gd` | `TimeSlowBubble` (`Area3D`, `radius = 5m`). On `body_entered` calls `body.apply_slow(1)`; on `body_exited` `apply_slow(-1)`. `EnemyTurret` and `EnemyBat` interpret nonzero slow count as ¼-speed processing. Translucent blue glowing sphere. Permanent — no expiry. |
+| `scripts/grappling_hook_anchor.gd` | `GrapplingHookAnchor` (`StaticBody3D`, group `grapple_anchor`). Cyan glowing torus + a Label3D `[Q]` that becomes visible when the player's forward raycast highlights it. `set_highlighted(value)` bumps emission. Used by `player_controller._update_grapple_highlight` and `_try_grapple`. |
+| `scripts/decoy_player.gd` | `DecoyPlayer` (`StaticBody3D`, group `decoy`, takes damage). HP=80, `aggro_radius = 12m`. Enemies inside the radius target the decoy instead of the real player; outside they fall back to the player. Pale-blue glowing capsule + faint translucent aggro sphere visual. Enemies still take damage from the player while attacking the decoy. |
+| `scripts/tracer.gd` | Hitscan visual. Box mesh between two world points; fade now done via Tween (no `_process`). `setup(from, to, color, thickness?, lifetime?, energy?)`. Rifle = thin yellow. Shotgun pellets = orange, slightly thicker. Turret damaging shot = thick red. Melee tracer (when used) = light-blue. |
+| `scripts/melee_slash.gd` | Procedural arc mesh for the melee swing. Builds an `ImmediateMesh` triangle strip across `half_angle` (matches `melee_cone_half_angle_deg = 45°`) at `melee_range = 3.5`, with a slight roll and vertical taper for shape. Fades via Tween. Light-blue, additive feel. |
+| `scripts/impact_effect.gd` | Bullet/explosion impact puff. Sphere mesh that scales up from `START_SCALE = 0.04` to `max_scale` and fades to alpha 0 over `LIFETIME = 0.3s` via Tween. Yellow tint for surface impacts, red for enemy hits, orange for explosions. |
+| `scripts/damage_number.gd` | Floating billboard damage indicator. `Label3D` that rises + drifts + fades over 0.9s via Tween. Color overrides per source: orange for bats, blue for decoy, red default. |
+| `scripts/player_stats_hud.gd` | Reusable `HBoxContainer` HUD piece used by both the card phase and reward phase. Shows HP bar + Rifle bar + Shotgun bar bound to `GameState.player_*` fields, refreshed on `player_stats_changed`. |
+| `scripts/reward_phase.gd` | Reward phase Control (script-only — no .tscn). Reads `GameState.current_reward_options`, builds a 3-card row with "Add to Deck" buttons, plus "Remove a Card" (opens a deck-wide grid where you click a card to delete) and "Skip Rewards". Any of the three resolutions calls `GameState.complete_reward_phase()` which transitions back to card phase. Top-left `PlayerStatsHUD` so HP/ammo state is visible during the choice. |
 | `scripts/jump_pad.gd` | Area3D, sets `body.velocity.y = 14` on entry. |
 | `scripts/health_pack.gd` | Area3D, calls `body.heal(30)` then `queue_free()`. |
 
@@ -59,9 +68,9 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 - `scenes/main.tscn` — root scene. Contains `Main` node + UI layer. Set as project main scene.
 - `scenes/card_phase.tscn` — Control. Layout: TopBar (Energy/Deck/Discard/Queue labels) → PlayZone (visual only) → HandPanel (centered HBoxContainer) → BottomBar (StartFightButton). Grid lives at `PlayZone/Inner/PreviewAspect/PreviewPanel/GridMargin/Grid`; cells are added programmatically in `card_phase.gd._build_grid()`.
 - `scenes/card.tscn` — PanelContainer 140×200. Header has CostLabel + TitleLabel (left-aligned, `font_size=11`, ellipsis trim). ArtRect with placeholder ColorRect. EffectLabel + DescLabel.
-- `scenes/fight_phase.tscn` — Node3D. Sun + WorldEnvironment, ModifiersRoot, SpawnRoot, UI CanvasLayer (DamageFlash full-screen ColorRect, HpLabel, EnemyHpLabel, StatusLabel, Crosshair, **AmmoPanel** with RifleLabel/RifleBar/ShotgunLabel/ShotgunBar bottom-right). `fight_phase.gd` listens to `player.damaged` and bumps `DamageFlash.color.a` to `FLASH_PEAK=0.45`, then `_process` decays it at `FLASH_DECAY=2.5`/s. The `Arena` node (Floor + Walls) is built procedurally in `_ready()` from the current room shape, with per-cell heights from `RoomShape.cell_height()`.
-- `scenes/jump_pad.tscn`, `scenes/health_pack.tscn` — modifier scenes. (Bats and ammo crates have no .tscn — `enemy_bat.gd` and `ammo_crate.gd` build their own visuals/colliders in `_ready` and are spawned via `Script.new()`.)
-- `resources/cards/*.tres` — 5 cards: jump_pad, platform, health_pack, cover, ammo_crate. Starter deck (in `game_state.gd`): 2× jump_pad, 3× platform, 1× health_pack, 2× cover, 2× ammo_crate.
+- `scenes/fight_phase.tscn` — Node3D. Sun + WorldEnvironment, ModifiersRoot, SpawnRoot, UI CanvasLayer (DamageFlash full-screen ColorRect, HpLabel, EnemyHpLabel, StatusLabel, Crosshair, **AmmoPanel** with RifleLabel/RifleBar/ShotgunLabel/ShotgunBar bottom-right). `fight_phase.gd` listens to `player.damaged` and bumps `DamageFlash.color.a` to `FLASH_PEAK=0.45`, decay now via Tween created on each hit. The `Arena` node (Floor + Walls) is built procedurally in `_ready()` from the current room shape, with per-cell heights from `RoomShape.cell_height()` and shared box shape/mesh per height + per wall orientation. `_hp_bar` (top-left) and `_wave_label` (top-center "Wave N / M" indicator) are added programmatically in `_build_extra_ui()`.
+- `scenes/jump_pad.tscn`, `scenes/health_pack.tscn`, `scenes/enemy_turret.tscn`, `scenes/player.tscn` — referenced via preload in `fight_phase.gd`. (Bats, ammo crates, explosive barrels, time-slow bubbles, grappling-hook anchors, and decoys have no .tscn — their scripts build visuals + colliders in `_ready` and are spawned via `Script.new()`.)
+- `resources/cards/*.tres` — 10 cards: `jump_pad`, `platform` (LINE, multi-cell), `health_pack`, `cover` (LINE, multi-cell), `ammo_crate`, `explosive_barrel`, `time_slow_bubble`, `grappling_hook`, `decoy_player`, `enemy_converter`. Starter deck (in `game_state.gd.STARTING_DECK_PATHS`, 7 cards): jump_pad, cover, platform, 2× ammo_crate, 2× health_pack. The reward pool (`REWARD_CARD_PATHS`) is the full 10-card pool with rarity-weighted sampling.
 - `resources/rooms/*.tres` — 8 starter rooms.
   - **15×15** (close-quarters set): `square` (open arena with a stepped pyramid in the center: ring of h=1 around a 3×3 h=2 plateau), `wide_hall` (corridor with a h=1 cover block and a h=2 cover block on opposite sides), `l_shape` (h=1 plateau in the top arm, h=2 cover in the bottom corridor), `plus_shape` (cross with stepped pyramid where the arms meet — single h=2 cell at center), `notched` (mostly flat with a stepped 3×3 platform in the L's inside corner).
   - **20×20+** (larger set, added 2026-04-27): `arena_20` (20×20 open arena with four 4×4 stepped pyramids in the corners, player spawns at center), `corridors` (30×12 long hall with three 4×4 raised pillars marching down the middle), `stadium` (30×30 large open arena with a single big stepped pyramid in the center — 12×12 h=1 ring, 8×8 h=2 plateau).
@@ -70,12 +79,13 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 
 - Window: **maximized windowed** (`display/window/size/mode = 2`). Viewport 1920×1080. Stretch mode `canvas_items` / aspect `expand`.
 - Autoload: `GameState="*res://scripts/game_state.gd"`.
-- Input actions: `move_forward` (W), `move_back` (S), `move_left` (A), `move_right` (D), `jump` (Space), `shoot` (LMB rifle), `shotgun` (RMB), `melee` (V).
+- Input actions: `move_forward` (W), `move_back` (S), `move_left` (A), `move_right` (D), `jump` (Space), `shoot` (LMB rifle), `shotgun` (RMB), `melee` (V), `dash` (Shift), `grapple` (Q).
 
 ## Known issues & quirks
 
-- **Turret aim is yaw-only.** With vertical terrain a turret on a high cell shooting at a player on a low cell (or vice versa) will overshoot or undershoot. Currently emergent gameplay (high ground is safe from low turrets, low cover hides you from high turrets); revisit with pitch aim if it becomes too dominant.
-- **Bats phase through walls/floors** because they're `Area3D` (no physics body). Fine in practice — they spawn high inside the arena and home toward the player who's also inside; they never have reason to fly outward.
+- **Turret aim is now yaw + pitch.** Earlier sessions kept yaw-only aim as emergent vertical advantage; commit `22e7766` added clamped pitch aim so turrets can hit cross-height targets. Aim still lerps at `aim_speed = 0.5 rad/s` for both axes — sidestepping in close still beats the track. If you reintroduce a "no pitch" turret variant, do it as a flag, don't roll back the formula.
+- **Bats phase through walls/floors.** Bats are `CharacterBody3D` w/ `MOTION_MODE_FLOATING` and don't actually use physics collision against the arena (they ignore wall collisions to home in 3D). Fine in practice — they spawn high above their cell and dive toward the player who's inside; they never have reason to fly outward.
+- **`validate_script` MCP false positive on `class_name` files** — calls return "Class \"X\" hides a global script class." for files like `enemy_turret.gd`, `enemy_bat.gd`, etc. The validator wraps the script into a temp file that re-registers the class. **Same shape as the autoload false positive**, ignore. Use `reload_project` + `get_editor_errors` for a real check.
 - **Tracer visual was test-bumped to 0.5s during dev** — has been **reverted to 0.08s** as of this session end. Don't bump it for "verification" — capture frames at high rate or use a separate test.
 - **Owner-tree timing trap (already fixed, but watch for it):** When building a scene via `execute_editor_script`, you must `add_child` a parent BEFORE setting `owner = ed` on its descendants. Setting owner first silently fails to pack children. This bit us when the player fell to y=-8638 because a missing collision wasn't packed.
 - **Player default forward is -Z**, but turret is at +Z. `_spawn_player()` sets `_player.rotation.y = PI` so player faces enemy.
@@ -84,7 +94,102 @@ Inspirations: Slay-the-Spire-style deckbuilding fused with arena FPS combat wher
 
 ## Pending / not yet done
 
-- Nothing in flight as of session end — variable grid sizes, three new larger rooms, and the bat-stuck fix are committed.
+- **Up next: new cards.** User is ready to start adding new card designs after the optimization pass + doc backfill landed. No specific cards committed to yet — wait for the user to name what they want.
+- **Map / run structure** — still deferred. Reward phase exists, but there's no node graph or progression between fights yet; you just loop card → fight → reward forever.
+
+## Pre-optimization feature batch (commit `22e7766`, session 2026-04-27, fourth pass)
+
+This is a retroactive write-up of the large undocumented commit `22e7766 Pre-optimization snapshot: cards, waves, movement, rewards`. Several systems landed in one go; details below for each. I wasn't in the room for the actual implementation — these notes are derived from reading the code, the diff, and the commit message.
+
+### Rarity + reward phase
+- `CardData.Rarity { NORMAL, UNCOMMON, RARE, ULTRA_RARE }`. Sampling weights `[10, 5, 2, 1]`.
+- New `Phase.REWARD` between fight and next card phase. After `BATTLE WON`, `fight_phase` calls `GameState.end_fight_phase()` → `start_reward_phase()` rolls 3 cards (rarity-weighted, no replacement) into `current_reward_options` → `Main` swaps to a script-built `Control` with `reward_phase.gd`.
+- Reward UI: 3 card panels + buttons "Add to Deck" / "Remove a Card" / "Skip Rewards". Remove opens an overlay grid of every card in the run (draw + hand + discard via `GameState.full_deck()`); clicking Remove on a card calls `GameState.remove_card(card)` which finds and pops the first match across all three piles.
+- `GameState.complete_reward_phase()` clears the options and calls `start_card_phase()` to loop.
+
+### Multi-cell line cards + scrollwheel rotation
+- `CardData.ShapeMode { SCATTER, LINE }` and `cell_count`. Existing `cover` and `platform` cards are now LINE with `cell_count = 3`.
+- `GameState.play_card_at(idx, anchor, direction = 0)`: for LINE cards, walks `anchor + direction_vector(d) * i` for `i in cell_count` and validates every cell. `direction_vector(d)` maps 0..7 to the 8 compass directions (N/NE/E/SE/S/SW/W/NW).
+- `card_phase.gd._input` listens for mousewheel during drag and rotates `_drag_direction`. `_refresh_shape_preview` paints a green/red projection of where the line will land.
+- `fight_phase._spawn_line(effect_type, cells)` collapses LINE cells into one big oriented box (cover = `span × 2 × 0.4`, platform = `span × 0.4 × 2`) rotated to match the line direction. SCATTER falls through to `_spawn_one(effect_type, pos)` per cell.
+
+### Multi-wave fights
+- `GameState.current_waves: Array[Dictionary]` ; `_roll_spawns(room)` rolls `randi_range(MIN_WAVES, MAX_WAVES)` waves, each with non-overlapping cells across all waves combined (the `used` dictionary tracks cells already claimed). Wave 0's cells are mirrored to `current_enemy_spawns` / `current_bat_spawns` so the card-phase preview still shows where wave 1 will start.
+- `fight_phase._spawn_wave(index)` reads `GameState.current_waves[index]`, instantiates turrets/bats, shows the "Wave N / M" indicator. `_advance_wave()` is `await`-driven (1.0s pause between waves). After the last wave is cleared: `_show_battle_result("BATTLE WON", …)` → 1.5s → `GameState.end_fight_phase()`.
+- Wave-to-wave: the world (modifiers, dropped pickups, the player) persists. Only enemies are re-instantiated per wave.
+
+### Dash + dash-jump
+- `dash_speed = 28`, `dash_duration = 0.18s`, `dash_cooldown = 0.8s`. Shift to dash. Dash direction = current move input projected to world space; falls back to forward.
+- `dash_jump_speed_mult = 1.4`, `dash_jump_extend_to = 0.35s`. Jumping during dash multiplies horizontal speed and re-enables gravity so it arcs.
+
+### Wall-run + camera-tilt feedback
+- Auto-entered if airborne + `hspeed > wallrun_min_speed` + a side raycast hits a near-vertical wall the player is moving toward. Climbs at `wallrun_climb_speed = 1.5`, runs at the player's `speed` along the tangent.
+- Camera roll lerps to ±10° based on which side the wall is on (`wallrun_camera_tilt_deg = 10°`).
+- Jump while wall-running = `_wall_jump()` which pushes off the wall normal at `walljump_push_speed = 6.0`.
+- `wallrun_cooldown = 0.3s` after exit prevents instant re-attach to the same wall.
+
+### FOV feedback
+- `_default_fov` cached in `_ready`. `_update_camera_fov` lerps toward `default + boost` per active state: dash +22, wallrun +14, grapple +18. `fov_lerp_speed = 8.0`.
+
+### Grapple hook anchor + Q indicator
+- New card `grappling_hook` spawns a `GrapplingHookAnchor` Static body 5m above the cell.
+- `player_controller._update_grapple_highlight` (throttled to 0.08s) raycasts forward `grapple_range = 50m`. If the hit collider is in `grapple_anchor` group, calls `set_highlighted(true)` on it (shows the `[Q]` Label3D and brightens the ring).
+- Q while highlighted: `_try_grapple` sets `_is_grappling = true` and `_grapple_target_pos = anchor + Vector3(0, grapple_above_offset, 0)`. `_process_grapple` sets velocity to `dir.normalized() * grapple_speed`. Ends when within `grapple_arrive_distance = 1.5m`. Jump cancels and gives a fresh upward boost.
+
+### Expanded card pool (5 new cards)
+- `explosive_barrel`: spawns a 1-HP barrel; one shot/hit = 50 dmg AOE in 6m radius.
+- `time_slow_bubble`: 5m radius `Area3D`, slows enemies in it via `apply_slow(±1)` (¼ tick rate).
+- `grappling_hook`: spawns a `GrapplingHookAnchor` 5m up.
+- `decoy_player`: 80-HP capsule, draws aggro from enemies in 12m. Enemies still take damage from the player while attacking it.
+- `enemy_converter`: special — placed cells override the spawn list. Any enemy that would spawn on a converter cell is `set_friendly(true)` instead of being added to the hostile list (`fight_phase._collect_converter_cells` reads queued ENEMY_CONVERTER cells before spawning a wave). Friendly enemies attack hostiles, share visuals/group via `friendly_enemy` group.
+
+### HUD HP bar + stat carryover
+- `player_stats_hud.gd` (`HBoxContainer`) shows HP, Rifle, Shotgun bars/labels. Used in card phase (top-left) and reward phase (top-left).
+- `GameState.save_player_stats(player)` snapshots HP/ammo at fight end; if hp ≤ 0, restores to max so the next fight starts alive (this is the temporary fix until we have proper run-end on death). `apply_to_player(player)` writes the saved stats to the new player instance on fight start. Both fire `player_stats_changed` / `hp_changed` / `ammo_changed`.
+- Fight phase HP bar (top-left, programmatically built in `_build_extra_ui()`) listens for `player.hp_changed` directly.
+
+### Turret pitch aim + friendly enemy buffs
+- `enemy_turret._aim_at_target()` now lerps both `rotation.y` (yaw) and `rotation.x` (pitch, clamped to ±~90°) toward the target.
+- `set_friendly(true)` on a turret retunes it to be a beneficial ally: faster aim (2.5 rad/s), faster fire (charge_time = 0.5s, fire_interval = 0.3s), more damage (20), longer sight (50). On a bat: speed 12, contact_damage 12, max_hp 3.
+
+### Dev panel for adding cards
+- `card_phase.gd._build_dev_button` adds a "Dev" button to the bottom bar; opens a centered overlay listing every card in `REWARD_CARD_PATHS` with `+ Deck` and `+ Hand` buttons. Useful for testing new cards without rolling rewards.
+
+### Pitfalls observed in this commit
+- **`reward_phase.gd` is script-only, no .tscn.** `main.gd` builds a fresh `Control`, sets the script, and adds it. Don't accidentally make a .tscn for it — keeps the loader simple.
+- **`hp_changed`/`ammo_changed` emitted from `_ready`** of player. `fight_phase` connects in `_spawn_player` AFTER `_ready` runs on the player (because `add_child` runs `_ready` synchronously), so the early emits are missed and the bar/ammo would show 0. Workaround: `apply_to_player()` re-emits `hp_changed` and `ammo_changed` after writing the saved stats. Don't change this without checking the order of operations.
+
+## Optimization pass (session 2026-04-27, third pass)
+
+Three categories of hot-path work, all sitting in the working tree on top of commit `22e7766 Pre-optimization snapshot`. Validation: the four effects scripts validate; project reload reports 0 editor errors. `validate_script` on `enemy_turret.gd` / `enemy_bat.gd` returns the known false-positive `Class "X" hides a global script class.` because the validator sandboxes the script into a temp file that re-registers the `class_name` — same shape as the autoload false positive already documented below. Ignore.
+
+### Per-tick throttling (already in `22e7766` working tree before this session)
+- `enemy_bat.gd` and `enemy_turret.gd` — `_select_target()` was being called every physics tick. Now throttled to every `0.15s` via `_target_update_timer`, with an immediate refresh when the target becomes null/dead/`is_dead()`. Both files use the same `TARGET_UPDATE_INTERVAL = 0.15` constant.
+- `fight_phase.gd` — removed per-frame `_process()` entirely. UI is now signal-driven: added `hp_changed` and `ammo_changed` listeners on the player. Damage flash decay runs via a `Tween` created in `_on_player_damaged` (killed and recreated on each new hit so overlapping hits restart cleanly) instead of being lerped in `_process`. Renamed `_refresh_ui` → `_update_enemy_count_label`; called only on wave spawn and on `_on_enemy_died`, not per frame.
+- `player_controller.gd` — `_update_grapple_highlight()` was running every physics tick. Now throttled to every `0.08s` via `_grapple_highlight_timer` (`GRAPPLE_HIGHLIGHT_INTERVAL`). Still snappy enough to feel reactive.
+
+### Tween-based effect fades (this session)
+- `tracer.gd`, `damage_number.gd`, `impact_effect.gd`, `melee_slash.gd` no longer use `_process`. Each `setup()` builds the visuals and then creates a single `Tween` (`create_tween().set_parallel(true)`) that animates fade/transform/scale and queue-frees the node on chain completion.
+- Pattern: `tw.tween_property(...)` for each animated property in parallel, then `tw.chain().tween_callback(queue_free)`. No member fields needed for `_elapsed`/`_lifetime`/`_material` once the Tween owns the animation.
+- `damage_number.gd` precomputes the end position (`start + drift*LIFETIME + rise*LIFETIME` on Y) and tweens `global_position` directly, plus a parallel modulate fade.
+- `melee_slash.gd` tweens both `albedo_color` and `emission` in parallel to the same fade color so the slash dims uniformly.
+- Why this matters: a shotgun burst spawns 8 tracers + 8 impact effects + N damage numbers + maybe a melee slash on top of that, all alive simultaneously. The old code ran `_process` on every one every frame; native Tween interpolation removes the scripted per-frame call overhead.
+
+### Shared box shapes/meshes in arena build (this session)
+- `fight_phase.gd._build_floor` previously created a unique `BoxShape3D` and `BoxMesh` per cell (900 of each on the 30×30 stadium). Now caches one shape + mesh + material per height level (`MAX_CELL_HEIGHT + 1 = 3` per type), keyed by `cell_height`, and each `CollisionShape3D`/`MeshInstance3D` reuses the cached resource. Center-Y per height is precomputed into a `PackedFloat32Array`.
+- `fight_phase.gd._build_walls` previously created a unique shape+mesh per wall segment (~120 segments on the stadium). Now caches one X-aligned shape+mesh and one Z-aligned shape+mesh; `_add_wall_segment` takes the pre-built shape+mesh as parameters.
+- Net: 30×30 stadium drops from ~1020 unique resources at arena build to ~10 (3 floor shapes + 3 floor meshes + 3 floor mats + 2 wall shapes + 2 wall meshes + 1 wall mat). Reduces the build hitch and total memory.
+
+### Throttled turret warning beam raycast (this session)
+- `enemy_turret.gd._update_warning_beam` previously ran a physics raycast (`_visual_endpoint()`) every physics tick during the 1.5s charge state. With three turrets all charging that's 180 raycasts/sec just for the beam visual.
+- Now caches *distance* (`_warn_beam_distance: float`), not position, and refreshes via `_measure_visual_distance()` at 10Hz (`WARN_BEAM_RAYCAST_INTERVAL = 0.1`). Each frame the endpoint is recomputed as `from + (-global_transform.basis.z) * _warn_beam_distance` — so the beam still tracks the turret's current rotation per-frame; only the wall-hit check is throttled. Initial sample is taken in `_begin_charge()` so the first frame of charge has a valid distance.
+- Distance, not position, is the load-bearing detail: caching the position would cause the beam to visually snap to a stale aim direction as the turret rotates between samples. Caching the distance lets the beam pivot smoothly while the wall-clip check lags by up to 100ms (imperceptible — turret rotates ~3° in 100ms).
+- Alpha and emission-energy lerp during charge are unchanged (still recomputed every frame from `_state_timer`).
+
+### Things deliberately not optimized
+- Camera FOV/roll lerps in `player_controller.gd` — already cheap and the lerp-when-at-target check would be a wash.
+- Group-query results from `get_tree().get_nodes_in_group("decoy")` inside `_select_target` — would need a manager singleton, marginal gain at current entity counts.
+- `_occupied_cells` lookup in `game_state.gd` — only used during card phase, worst case ~2500 cells × ~5 occupied = 12500 ops on rare card play, not a hot path.
 
 ## Variable grid sizes + bigger rooms + bat fix (session 2026-04-27, second pass)
 
@@ -202,13 +307,17 @@ Three combat additions in one pass.
 
 ## Possible next mechanics (not yet chosen)
 
-User picks the order; these are the candidates I've already considered:
+User picks the order; these are the candidates still open after the snapshot batch landed:
 
-1. **Real ammo system** — Ammo Crate becomes meaningful. Player gets a magazine + reload, picks up ammo from spawned crates.
-2. **Multiple enemies + arena variety** — more than one turret, maybe a melee/charger type.
-3. **Encounter rewards & deckbuilding loop** — between fights, offer card picks. Lays foundation for the actual roguelike run.
-4. **Card art slots populated** — placeholder shapes per effect type so cards visually distinguish themselves.
-5. **Map / run structure** — Slay-the-Spire-style node graph between encounters.
+1. **More cards** — explicitly the next thing the user wants to work on. Awaiting card ideas.
+2. **Card art slots populated** — placeholder shapes per effect type so cards visually distinguish themselves beyond their color/text.
+3. **Map / run structure** — Slay-the-Spire-style node graph between encounters. Reward phase exists; map does not.
+4. **Run end / death state** — currently if you die, `save_player_stats` restores you to max HP for the next fight. Real death/run-restart UI is missing.
+5. **More enemy variety** — only turret + bat. A melee charger, a sniper, a flying ranged type, etc.
+6. **Boss encounters** — would slot naturally into the wave system as a special wave-3 spawn.
+7. **Card synergies / keyword tags** — e.g. cards that buff each other, conditional rarity, etc.
+
+Already done from older versions of this list: real ammo system, multiple enemies, encounter rewards.
 
 ## File map quick reference
 
@@ -223,34 +332,55 @@ testcardgameproject/
 │   ├── card_phase.tscn
 │   ├── card.tscn
 │   ├── fight_phase.tscn
+│   ├── enemy_turret.tscn
+│   ├── player.tscn
 │   ├── jump_pad.tscn
 │   └── health_pack.tscn
 ├── scripts/
-│   ├── game_state.gd       (autoload)
-│   ├── card_data.gd
-│   ├── main.gd
-│   ├── card_phase.gd
-│   ├── card.gd
-│   ├── grid_cell.gd
-│   ├── play_zone.gd
-│   ├── fight_phase.gd
-│   ├── player_controller.gd
-│   ├── enemy_turret.gd
-│   ├── tracer.gd
+│   ├── game_state.gd                 (autoload)
+│   ├── card_data.gd                  (Resource: rarity, shape_mode, effect)
+│   ├── room_shape.gd                 (Resource: ASCII layout + heights)
+│   ├── main.gd                       (3-phase swapper)
+│   ├── card_phase.gd                 (grid, hand, line-card preview, dev panel, deck viewer)
+│   ├── card.gd                       (drag source CardView)
+│   ├── grid_cell.gd                  (drop target Panel)
+│   ├── play_zone.gd                  (background only)
+│   ├── reward_phase.gd               (3-card pick / remove / skip)
+│   ├── player_stats_hud.gd           (reusable HP/ammo bar)
+│   ├── fight_phase.gd                (arena build, wave loop, UI signals)
+│   ├── player_controller.gd          (movement: walk/jump/dash/wallrun/grapple, combat: rifle/shotgun/melee)
+│   ├── enemy_turret.gd               (yaw+pitch aim, charge → fire, friendly mode)
+│   ├── enemy_bat.gd                  (swooper w/ attack cooldown, friendly mode)
+│   ├── ammo_crate.gd                 (Area3D, 3 type variants)
+│   ├── explosive_barrel.gd           (1-HP AOE)
+│   ├── time_slow_bubble.gd           (Area3D, applies slow ±1)
+│   ├── grappling_hook_anchor.gd      (StaticBody3D, group "grapple_anchor")
+│   ├── decoy_player.gd               (StaticBody3D, group "decoy")
+│   ├── tracer.gd                     (hitscan beam, Tween fade)
+│   ├── melee_slash.gd                (procedural arc mesh, Tween fade)
+│   ├── impact_effect.gd              (impact puff, Tween scale+fade)
+│   ├── damage_number.gd              (billboard Label3D, Tween rise+fade)
 │   ├── jump_pad.gd
-│   ├── health_pack.gd
-│   └── room_shape.gd
+│   └── health_pack.gd
 └── resources/
     ├── cards/
     │   ├── jump_pad.tres
-    │   ├── platform.tres
+    │   ├── platform.tres                  (LINE, cell_count=3)
     │   ├── health_pack.tres
-    │   ├── cover.tres
-    │   └── ammo_crate.tres
+    │   ├── cover.tres                     (LINE, cell_count=3)
+    │   ├── ammo_crate.tres
+    │   ├── explosive_barrel.tres
+    │   ├── time_slow_bubble.tres
+    │   ├── grappling_hook.tres
+    │   ├── decoy_player.tres
+    │   └── enemy_converter.tres
     └── rooms/
-        ├── square.tres
-        ├── wide_hall.tres
-        ├── l_shape.tres
-        ├── plus_shape.tres
-        └── notched.tres
+        ├── square.tres                    (15×15)
+        ├── wide_hall.tres                 (15×15)
+        ├── l_shape.tres                   (15×15)
+        ├── plus_shape.tres                (15×15)
+        ├── notched.tres                   (15×15)
+        ├── arena_20.tres                  (20×20)
+        ├── corridors.tres                 (30×12)
+        └── stadium.tres                   (30×30)
 ```

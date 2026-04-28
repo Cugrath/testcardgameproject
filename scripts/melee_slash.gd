@@ -6,24 +6,19 @@ const ROLL_ANGLE_DEG: float = 28.0
 const HEIGHT_RATIO: float = 0.36
 const HEIGHT_TAPER_MIN: float = 0.35
 
-var _elapsed: float = 0.0
-var _mat: StandardMaterial3D
-var _base_color: Color
-
 
 func setup(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, melee_range: float, half_angle_rad: float, color: Color = Color(0.7, 0.95, 1.0, 0.95)) -> void:
 	global_position = origin
-	_base_color = color
-	_mat = StandardMaterial3D.new()
-	_mat.albedo_color = color
-	_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_mat.emission_enabled = true
-	_mat.emission = color
-	_mat.emission_energy_multiplier = 4.5
-	_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_mat.no_depth_test = true
-	material_override = _mat
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 4.5
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.no_depth_test = true
+	material_override = mat
 
 	var fwd := forward.normalized()
 	var rt := right.normalized()
@@ -50,16 +45,11 @@ func setup(origin: Vector3, forward: Vector3, right: Vector3, up: Vector3, melee
 		im.surface_add_vertex(pos - slash_up * hh)
 	im.surface_end()
 
+	var fade_color := color
+	fade_color.a = 0.0
 
-func _process(delta: float) -> void:
-	_elapsed += delta
-	if _elapsed >= LIFETIME:
-		queue_free()
-		return
-	var t: float = _elapsed / LIFETIME
-	var alpha: float = (1.0 - t) * _base_color.a
-	var c: Color = _base_color
-	c.a = alpha
-	if _mat != null:
-		_mat.albedo_color = c
-		_mat.emission = c
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mat, "albedo_color", fade_color, LIFETIME)
+	tw.tween_property(mat, "emission", fade_color, LIFETIME)
+	tw.chain().tween_callback(queue_free)

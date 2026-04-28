@@ -22,6 +22,8 @@ var _body_mat: StandardMaterial3D
 var is_friendly: bool = false
 var _slow_count: int = 0
 var _attack_cooldown: float = 0.0
+var _target_update_timer: float = 0.0
+const TARGET_UPDATE_INTERVAL: float = 0.15
 
 
 func _ready() -> void:
@@ -108,7 +110,11 @@ func _physics_process(delta: float) -> void:
 		_player = get_tree().get_first_node_in_group("player")
 		if _player != null:
 			add_collision_exception_with(_player)
-	_target = _select_target()
+	_target_update_timer -= delta
+	var target_stale: bool = _target == null or not is_instance_valid(_target) or (_target.has_method("is_dead") and _target.is_dead())
+	if target_stale or _target_update_timer <= 0.0:
+		_target = _select_target()
+		_target_update_timer = TARGET_UPDATE_INTERVAL
 	if _target == null or not is_instance_valid(_target):
 		return
 	var actual_target: Vector3 = _target.global_position

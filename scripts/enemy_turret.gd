@@ -47,6 +47,11 @@ var _eye_base_color: Color = Color(1.0, 0.9, 0.1)
 var _hit_flash_timer: float = 0.0
 var is_friendly: bool = false
 var _slow_count: int = 0
+var _target_update_timer: float = 0.0
+const TARGET_UPDATE_INTERVAL: float = 0.15
+var _warn_beam_distance: float = 0.0
+var _warn_beam_raycast_timer: float = 0.0
+const WARN_BEAM_RAYCAST_INTERVAL: float = 0.1
 
 
 func _ready() -> void:
@@ -121,7 +126,11 @@ func _physics_process(delta: float) -> void:
 		return
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group("player")
-	_target = _select_target()
+	_target_update_timer -= delta
+	var target_stale: bool = _target == null or not is_instance_valid(_target) or (_target.has_method("is_dead") and _target.is_dead())
+	if target_stale or _target_update_timer <= 0.0:
+		_target = _select_target()
+		_target_update_timer = TARGET_UPDATE_INTERVAL
 	if _target == null:
 		return
 
@@ -202,6 +211,8 @@ func _aim_at_target(delta: float) -> void:
 func _begin_charge() -> void:
 	_state = State.CHARGING
 	_state_timer = charge_time
+	_warn_beam_distance = _measure_visual_distance()
+	_warn_beam_raycast_timer = WARN_BEAM_RAYCAST_INTERVAL
 	_create_warning_beam()
 
 
@@ -226,8 +237,13 @@ func _create_warning_beam() -> void:
 func _update_warning_beam() -> void:
 	if _warning_beam == null:
 		return
+	_warn_beam_raycast_timer -= get_physics_process_delta_time()
+	if _warn_beam_raycast_timer <= 0.0:
+		_warn_beam_distance = _measure_visual_distance()
+		_warn_beam_raycast_timer = WARN_BEAM_RAYCAST_INTERVAL
 	var from := _muzzle_pos()
-	var hit_point := _visual_endpoint()
+	var fwd_dir := -global_transform.basis.z
+	var hit_point := from + fwd_dir * _warn_beam_distance
 	var diff := hit_point - from
 	var dist := diff.length()
 	if dist < 0.01:
@@ -283,6 +299,14 @@ func _visual_endpoint() -> Vector3:
 	if hit and hit.has("position"):
 		return hit.position
 	return _muzzle_pos() + (-global_transform.basis.z) * sight_range
+
+
+func _measure_visual_distance() -> float:
+	var from := _muzzle_pos()
+	var hit := _raycast_aim(true)
+	if hit and hit.has("position"):
+		return from.distance_to(hit.position)
+	return sight_range
 
 
 func _muzzle_pos() -> Vector3:
