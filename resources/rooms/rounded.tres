@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="RoomShape" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/room_shape.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"rounded"
+display_name = "Rounded Arena"
+layout = "....000000000000....
+...00000000000000...
+..0000000000000000..
+.000000000000000000.
+00000000000000000000
+00000000000000000000
+00000000000000000000
+00000000vvvv00000000
+0000000>1111<0000000
+0000000>1111<0000000
+0000000>1111<0000000
+0000000>1111<0000000
+00000000^^^^00000000
+00000000000000000000
+00000000000000000000
+00000000000000000000
+.000000000000000000.
+..0000000000000000..
+...00000000000000...
+....000000000000...."
+player_spawn_cell = Vector2i(2, 4)
+enemy_spawn_cell = Vector2i(17, 15)
+enemy_spawn_candidates = Array[Vector2i]([Vector2i(17, 15), Vector2i(2, 15), Vector2i(17, 4), Vector2i(2, 4), Vector2i(9, 9), Vector2i(10, 10), Vector2i(9, 5), Vector2i(9, 14), Vector2i(5, 9), Vector2i(14, 9)])

@@ -43,6 +43,11 @@ const ROOM_PATHS: Array[String] = [
 	"res://resources/rooms/arena_20.tres",
 	"res://resources/rooms/corridors.tres",
 	"res://resources/rooms/stadium.tres",
+	"res://resources/rooms/h_room.tres",
+	"res://resources/rooms/i_room.tres",
+	"res://resources/rooms/rounded.tres",
+	"res://resources/rooms/pit_arena.tres",
+	"res://resources/rooms/coliseum.tres",
 ]
 
 var current_phase: int = Phase.CARD

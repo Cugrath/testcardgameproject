@@ -1,0 +1,35 @@
+[gd_resource type="Resource" script_class="RoomShape" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/room_shape.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"i_room"
+display_name = "I Corridor"
+layout = "00001222210000
+00001222210000
+00001111110000
+0000NNNNNN0000
+00000000000000
+00000000000000
+00000000000000
+00000000000000
+....000000....
+....000000....
+....000000....
+....000000....
+....000000....
+....000000....
+....000000....
+....000000....
+00000000000000
+00000000000000
+00000----00000
+00000----00000
+00000----00000
+00000000000000
+00000000000000
+00000000000000"
+player_spawn_cell = Vector2i(7, 23)
+enemy_spawn_cell = Vector2i(7, 0)
+enemy_spawn_candidates = Array[Vector2i]([Vector2i(7, 0), Vector2i(7, 5), Vector2i(2, 5), Vector2i(11, 5), Vector2i(7, 16), Vector2i(2, 17), Vector2i(11, 17), Vector2i(7, 22)])

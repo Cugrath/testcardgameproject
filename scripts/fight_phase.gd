@@ -16,8 +16,9 @@ const STEP_HEIGHT: float = 1.2
 const WALL_MIN_HEIGHT: float = 25.0
 const WALL_JUMP_MARGIN: float = 20.0
 const WALL_THICK: float = 0.5
-const FLOOR_BOTTOM_Y: float = -1.0
+const FLOOR_BOTTOM_Y: float = -2.0
 const BAT_ALTITUDE_OFFSET: float = 6.0
+const STAIR_STEPS_PER_CELL: int = 4
 
 @onready var modifiers_root: Node3D = $ModifiersRoot
 @onready var spawn_root: Node3D = $SpawnRoot
@@ -200,39 +201,216 @@ func _build_floor(room: RoomShape) -> void:
 	var body := StaticBody3D.new()
 	body.name = "Floor"
 	_arena_root.add_child(body)
-	var heights: int = RoomShape.MAX_CELL_HEIGHT + 1
-	var mats: Array[StandardMaterial3D] = []
-	var shapes: Array[BoxShape3D] = []
-	var meshes: Array[BoxMesh] = []
-	var center_ys: PackedFloat32Array = PackedFloat32Array()
-	center_ys.resize(heights)
-	for h in heights:
+	var min_h: int = RoomShape.MIN_CELL_HEIGHT
+	var max_h: int = RoomShape.MAX_CELL_HEIGHT
+	var heights: int = max_h - min_h + 1
+	var flat_mats: Array[StandardMaterial3D] = []
+	var flat_shapes: Array[BoxShape3D] = []
+	var flat_meshes: Array[BoxMesh] = []
+	var flat_center_ys: PackedFloat32Array = PackedFloat32Array()
+	flat_center_ys.resize(heights)
+	for i in heights:
+		var h: int = min_h + i
+		var t: float = float(i) / float(maxi(1, heights - 1))
 		var m := StandardMaterial3D.new()
-		var t: float = float(h) / float(maxi(1, RoomShape.MAX_CELL_HEIGHT))
-		m.albedo_color = Color(0.3, 0.3, 0.35).lerp(Color(0.5, 0.5, 0.6), t)
-		mats.append(m)
+		if h < 0:
+			# Pit floor: cool dark cyan tint so it reads as "down".
+			m.albedo_color = Color(0.16, 0.20, 0.24)
+		else:
+			m.albedo_color = Color(0.3, 0.3, 0.35).lerp(Color(0.55, 0.55, 0.62), t)
+		flat_mats.append(m)
 		var top_y: float = float(h) * STEP_HEIGHT
 		var size_y: float = top_y - FLOOR_BOTTOM_Y
-		center_ys[h] = (top_y + FLOOR_BOTTOM_Y) * 0.5
+		flat_center_ys[i] = (top_y + FLOOR_BOTTOM_Y) * 0.5
 		var box_size := Vector3(CELL_SIZE, size_y, CELL_SIZE)
 		var col_shape := BoxShape3D.new()
 		col_shape.size = box_size
-		shapes.append(col_shape)
+		flat_shapes.append(col_shape)
 		var box_mesh := BoxMesh.new()
 		box_mesh.size = box_size
-		meshes.append(box_mesh)
+		flat_meshes.append(box_mesh)
+	var slope_shapes: Dictionary = {}  # key Vector2i(base_h, dir) -> ConvexPolygonShape3D
+	var slope_meshes: Dictionary = {}  # key Vector2i(base_h, dir) -> ArrayMesh
+	var stair_meshes: Dictionary = {}  # key Vector2i(base_h, dir) -> ArrayMesh
+	var slope_mat := StandardMaterial3D.new()
+	slope_mat.albedo_color = Color(0.32, 0.40, 0.46)
+	var stair_mat := StandardMaterial3D.new()
+	stair_mat.albedo_color = Color(0.46, 0.40, 0.32)
 	for cell in room.valid_cells():
-		var ch: int = clampi(room.cell_height(cell), 0, heights - 1)
-		var pos := _cell_xz(cell) + Vector3(0, center_ys[ch], 0)
-		var col := CollisionShape3D.new()
-		col.shape = shapes[ch]
-		col.position = pos
-		body.add_child(col)
-		var mi := MeshInstance3D.new()
-		mi.mesh = meshes[ch]
-		mi.material_override = mats[ch]
-		mi.position = pos
-		body.add_child(mi)
+		var kind: int = room.cell_kind(cell)
+		var pos_xz := _cell_xz(cell)
+		match kind:
+			RoomShape.CellKind.FLAT:
+				var ch: int = clampi(room.cell_height(cell), min_h, max_h)
+				var idx: int = ch - min_h
+				var pos := pos_xz + Vector3(0, flat_center_ys[idx], 0)
+				var col := CollisionShape3D.new()
+				col.shape = flat_shapes[idx]
+				col.position = pos
+				body.add_child(col)
+				var mi := MeshInstance3D.new()
+				mi.mesh = flat_meshes[idx]
+				mi.material_override = flat_mats[idx]
+				mi.position = pos
+				body.add_child(mi)
+			RoomShape.CellKind.SLOPE, RoomShape.CellKind.STAIR:
+				var base_h: int = clampi(room.cell_base_height(cell), min_h, max_h - 1)
+				var dir: int = room.cell_slope_dir(cell)
+				var key := Vector2i(base_h, dir)
+				if not slope_shapes.has(key):
+					slope_shapes[key] = _make_slope_collision(base_h, dir)
+				var col2 := CollisionShape3D.new()
+				col2.shape = slope_shapes[key]
+				col2.position = pos_xz
+				body.add_child(col2)
+				var mi2 := MeshInstance3D.new()
+				if kind == RoomShape.CellKind.STAIR:
+					if not stair_meshes.has(key):
+						stair_meshes[key] = _make_stair_mesh(base_h, dir)
+					mi2.mesh = stair_meshes[key]
+					mi2.material_override = stair_mat
+				else:
+					if not slope_meshes.has(key):
+						slope_meshes[key] = _make_slope_mesh(base_h, dir)
+					mi2.mesh = slope_meshes[key]
+					mi2.material_override = slope_mat
+				mi2.position = pos_xz
+				body.add_child(mi2)
+
+
+# Returns the 4 top-corner Y values for a slope cell with the given base
+# height (top = base + 1) and rise direction.
+# Indices: 0 = NW (-X, -Z), 1 = NE (+X, -Z), 2 = SE (+X, +Z), 3 = SW (-X, +Z).
+func _slope_top_corner_ys(base_h: int, dir: int) -> PackedFloat32Array:
+	var base_y: float = float(base_h) * STEP_HEIGHT
+	var top_y: float = float(base_h + 1) * STEP_HEIGHT
+	var ys := PackedFloat32Array([base_y, base_y, base_y, base_y])
+	match dir:
+		RoomShape.SlopeDir.E:
+			ys[1] = top_y
+			ys[2] = top_y
+		RoomShape.SlopeDir.W:
+			ys[0] = top_y
+			ys[3] = top_y
+		RoomShape.SlopeDir.N:
+			ys[0] = top_y
+			ys[1] = top_y
+		RoomShape.SlopeDir.S:
+			ys[2] = top_y
+			ys[3] = top_y
+	return ys
+
+
+func _make_slope_collision(base_h: int, dir: int) -> ConvexPolygonShape3D:
+	var hx: float = CELL_SIZE * 0.5
+	var hz: float = CELL_SIZE * 0.5
+	var top_ys := _slope_top_corner_ys(base_h, dir)
+	var pts := PackedVector3Array([
+		Vector3(-hx, FLOOR_BOTTOM_Y, -hz),
+		Vector3(hx, FLOOR_BOTTOM_Y, -hz),
+		Vector3(hx, FLOOR_BOTTOM_Y, hz),
+		Vector3(-hx, FLOOR_BOTTOM_Y, hz),
+		Vector3(-hx, top_ys[0], -hz),
+		Vector3(hx, top_ys[1], -hz),
+		Vector3(hx, top_ys[2], hz),
+		Vector3(-hx, top_ys[3], hz),
+	])
+	var s := ConvexPolygonShape3D.new()
+	s.points = pts
+	return s
+
+
+func _make_slope_mesh(base_h: int, dir: int) -> ArrayMesh:
+	var hx: float = CELL_SIZE * 0.5
+	var hz: float = CELL_SIZE * 0.5
+	var top_ys := _slope_top_corner_ys(base_h, dir)
+	var nw_t := Vector3(-hx, top_ys[0], -hz)
+	var ne_t := Vector3(hx, top_ys[1], -hz)
+	var se_t := Vector3(hx, top_ys[2], hz)
+	var sw_t := Vector3(-hx, top_ys[3], hz)
+	var nw_b := Vector3(-hx, FLOOR_BOTTOM_Y, -hz)
+	var ne_b := Vector3(hx, FLOOR_BOTTOM_Y, -hz)
+	var se_b := Vector3(hx, FLOOR_BOTTOM_Y, hz)
+	var sw_b := Vector3(-hx, FLOOR_BOTTOM_Y, hz)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Top (slanted), facing up.
+	_add_quad(st, nw_t, ne_t, se_t, sw_t)
+	# Bottom, facing down (reverse winding).
+	_add_quad(st, sw_b, se_b, ne_b, nw_b)
+	# North face (-Z), outward normal -Z.
+	_add_quad(st, nw_b, ne_b, ne_t, nw_t)
+	# East face (+X), outward normal +X.
+	_add_quad(st, ne_b, se_b, se_t, ne_t)
+	# South face (+Z), outward normal +Z.
+	_add_quad(st, se_b, sw_b, sw_t, se_t)
+	# West face (-X), outward normal -X.
+	_add_quad(st, sw_b, nw_b, nw_t, sw_t)
+	st.generate_normals()
+	return st.commit()
+
+
+func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	st.add_vertex(a)
+	st.add_vertex(b)
+	st.add_vertex(c)
+	st.add_vertex(a)
+	st.add_vertex(c)
+	st.add_vertex(d)
+
+
+func _add_box(st: SurfaceTool, min_p: Vector3, max_p: Vector3) -> void:
+	# 8 corners of the AABB.
+	var p000 := Vector3(min_p.x, min_p.y, min_p.z)
+	var p100 := Vector3(max_p.x, min_p.y, min_p.z)
+	var p110 := Vector3(max_p.x, max_p.y, min_p.z)
+	var p010 := Vector3(min_p.x, max_p.y, min_p.z)
+	var p001 := Vector3(min_p.x, min_p.y, max_p.z)
+	var p101 := Vector3(max_p.x, min_p.y, max_p.z)
+	var p111 := Vector3(max_p.x, max_p.y, max_p.z)
+	var p011 := Vector3(min_p.x, max_p.y, max_p.z)
+	# Top (+Y).
+	_add_quad(st, p010, p110, p111, p011)
+	# Bottom (-Y).
+	_add_quad(st, p001, p101, p100, p000)
+	# North (-Z).
+	_add_quad(st, p000, p100, p110, p010)
+	# East (+X).
+	_add_quad(st, p100, p101, p111, p110)
+	# South (+Z).
+	_add_quad(st, p101, p001, p011, p111)
+	# West (-X).
+	_add_quad(st, p001, p000, p010, p011)
+
+
+func _make_stair_mesh(base_h: int, dir: int) -> ArrayMesh:
+	var hx: float = CELL_SIZE * 0.5
+	var hz: float = CELL_SIZE * 0.5
+	var base_y: float = float(base_h) * STEP_HEIGHT
+	var rise_per_step: float = STEP_HEIGHT / float(STAIR_STEPS_PER_CELL)
+	var depth_per_step: float = CELL_SIZE / float(STAIR_STEPS_PER_CELL)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in STAIR_STEPS_PER_CELL:
+		var step_top_y: float = base_y + float(i + 1) * rise_per_step
+		var min_p: Vector3
+		var max_p: Vector3
+		match dir:
+			RoomShape.SlopeDir.E:
+				min_p = Vector3(-hx + float(i) * depth_per_step, FLOOR_BOTTOM_Y, -hz)
+				max_p = Vector3(-hx + float(i + 1) * depth_per_step, step_top_y, hz)
+			RoomShape.SlopeDir.W:
+				min_p = Vector3(hx - float(i + 1) * depth_per_step, FLOOR_BOTTOM_Y, -hz)
+				max_p = Vector3(hx - float(i) * depth_per_step, step_top_y, hz)
+			RoomShape.SlopeDir.N:
+				min_p = Vector3(-hx, FLOOR_BOTTOM_Y, hz - float(i + 1) * depth_per_step)
+				max_p = Vector3(hx, step_top_y, hz - float(i) * depth_per_step)
+			RoomShape.SlopeDir.S:
+				min_p = Vector3(-hx, FLOOR_BOTTOM_Y, -hz + float(i) * depth_per_step)
+				max_p = Vector3(hx, step_top_y, -hz + float(i + 1) * depth_per_step)
+		_add_box(st, min_p, max_p)
+	st.generate_normals()
+	return st.commit()
 
 
 func _build_walls(room: RoomShape) -> void:
@@ -241,9 +419,11 @@ func _build_walls(room: RoomShape) -> void:
 	_arena_root.add_child(body)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.4, 0.4, 0.5)
-	var wall_height: float = maxf(WALL_MIN_HEIGHT, float(room.max_height()) * STEP_HEIGHT + WALL_JUMP_MARGIN)
-	var size_x_aligned := Vector3(WALL_THICK, wall_height, CELL_SIZE)
-	var size_z_aligned := Vector3(CELL_SIZE, wall_height, WALL_THICK)
+	var wall_top_y: float = maxf(WALL_MIN_HEIGHT, float(room.max_height()) * STEP_HEIGHT + WALL_JUMP_MARGIN)
+	var wall_size_y: float = wall_top_y - FLOOR_BOTTOM_Y
+	var wall_center_y: float = (wall_top_y + FLOOR_BOTTOM_Y) * 0.5
+	var size_x_aligned := Vector3(WALL_THICK, wall_size_y, CELL_SIZE)
+	var size_z_aligned := Vector3(CELL_SIZE, wall_size_y, WALL_THICK)
 	var shape_x := BoxShape3D.new()
 	shape_x.size = size_x_aligned
 	var shape_z := BoxShape3D.new()
@@ -260,12 +440,12 @@ func _build_walls(room: RoomShape) -> void:
 			var x_aligned: bool = d.x != 0
 			var shape: BoxShape3D = shape_x if x_aligned else shape_z
 			var mesh: BoxMesh = mesh_x if x_aligned else mesh_z
-			_add_wall_segment(body, cell, d, mat, shape, mesh, wall_height)
+			_add_wall_segment(body, cell, d, mat, shape, mesh, wall_center_y)
 
 
-func _add_wall_segment(body: StaticBody3D, cell: Vector2i, dir: Vector2i, mat: Material, shape: BoxShape3D, mesh: BoxMesh, wall_height: float) -> void:
+func _add_wall_segment(body: StaticBody3D, cell: Vector2i, dir: Vector2i, mat: Material, shape: BoxShape3D, mesh: BoxMesh, wall_center_y: float) -> void:
 	var center_xz := _cell_xz(cell)
-	var off := Vector3(float(dir.x) * CELL_SIZE / 2.0, wall_height / 2.0, float(dir.y) * CELL_SIZE / 2.0)
+	var off := Vector3(float(dir.x) * CELL_SIZE / 2.0, wall_center_y, float(dir.y) * CELL_SIZE / 2.0)
 	var pos := center_xz + off
 	var col := CollisionShape3D.new()
 	col.shape = shape

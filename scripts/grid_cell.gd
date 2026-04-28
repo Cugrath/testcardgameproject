@@ -4,6 +4,8 @@ extends Panel
 signal cell_drop_requested(cell_pos: Vector2i, hand_index: int)
 signal cell_hover_changed(cell_pos: Vector2i, is_hovering: bool)
 
+enum TerrainKind { FLAT, PIT, SLOPE, STAIR }
+
 var cell_pos: Vector2i = Vector2i.ZERO
 var occupied: bool = false
 var is_void: bool = false
@@ -11,6 +13,8 @@ var is_enemy_spawn: bool = false
 var is_player_spawn: bool = false
 var is_bat_spawn: bool = false
 var height: int = 0
+var terrain_kind: int = TerrainKind.FLAT
+var terrain_dir: int = 0  # 0=N, 1=E, 2=S, 3=W (matches RoomShape.SlopeDir)
 
 var _drag_active: bool = false
 var _hovering: bool = false
@@ -31,6 +35,12 @@ var _style_bat_spawn: StyleBoxFlat
 var _style_bat_spawn_drag: StyleBoxFlat
 var _style_shape_valid: StyleBoxFlat
 var _style_shape_invalid: StyleBoxFlat
+var _style_pit: StyleBoxFlat
+var _style_pit_drag: StyleBoxFlat
+var _style_slope: StyleBoxFlat
+var _style_slope_drag: StyleBoxFlat
+var _style_stair: StyleBoxFlat
+var _style_stair_drag: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -56,6 +66,12 @@ func _build_styles() -> void:
 	_style_bat_spawn_drag = _make_box(Color(0.46, 0.30, 0.14), Color(1.0, 0.78, 0.30))
 	_style_shape_valid = _make_box(Color(0.30, 0.55, 0.30), Color(0.55, 1.0, 0.65))
 	_style_shape_invalid = _make_box(Color(0.50, 0.20, 0.22), Color(1.0, 0.45, 0.45))
+	_style_pit = _make_box(Color(0.08, 0.10, 0.18), Color(0.20, 0.30, 0.55))
+	_style_pit_drag = _make_box(Color(0.12, 0.18, 0.28), Color(0.30, 0.45, 0.85))
+	_style_slope = _make_box(Color(0.14, 0.22, 0.28), Color(0.30, 0.65, 0.85))
+	_style_slope_drag = _make_box(Color(0.18, 0.30, 0.36), Color(0.45, 0.85, 1.0))
+	_style_stair = _make_box(Color(0.26, 0.20, 0.12), Color(0.85, 0.60, 0.25))
+	_style_stair_drag = _make_box(Color(0.34, 0.26, 0.16), Color(1.0, 0.78, 0.35))
 
 
 func _make_box(bg: Color, border: Color) -> StyleBoxFlat:
@@ -98,15 +114,27 @@ func set_player_spawn(value: bool) -> void:
 
 
 func set_height(value: int) -> void:
-	height = max(0, value)
+	height = value
 	_refresh_modulate()
+
+
+func set_terrain(kind: int, dir: int = 0) -> void:
+	terrain_kind = kind
+	terrain_dir = dir
+	_refresh_style()
 
 
 func _refresh_modulate() -> void:
 	if is_void:
 		modulate = Color.WHITE
 		return
-	var b: float = 1.0 + 0.28 * float(height)
+	# Pits get a flat dark tint (the stylebox already colors them).
+	if terrain_kind == TerrainKind.PIT:
+		modulate = Color(0.85, 0.9, 1.0)
+		return
+	# Heights 0..MAX brighten the cell; negatives are handled by the pit branch.
+	var h: int = max(0, height)
+	var b: float = 1.0 + 0.18 * float(h)
 	modulate = Color(b, b, b)
 
 
@@ -160,6 +188,12 @@ func _refresh_style() -> void:
 			style = _style_bat_spawn_drag
 		elif is_enemy_spawn:
 			style = _style_enemy_spawn_drag
+		elif terrain_kind == TerrainKind.PIT:
+			style = _style_pit_drag
+		elif terrain_kind == TerrainKind.SLOPE:
+			style = _style_slope_drag
+		elif terrain_kind == TerrainKind.STAIR:
+			style = _style_stair_drag
 		else:
 			style = _style_empty_drag
 	elif occupied:
@@ -170,6 +204,12 @@ func _refresh_style() -> void:
 		style = _style_bat_spawn
 	elif is_enemy_spawn:
 		style = _style_enemy_spawn
+	elif terrain_kind == TerrainKind.PIT:
+		style = _style_pit
+	elif terrain_kind == TerrainKind.SLOPE:
+		style = _style_slope
+	elif terrain_kind == TerrainKind.STAIR:
+		style = _style_stair
 	else:
 		style = _style_idle
 	add_theme_stylebox_override("panel", style)

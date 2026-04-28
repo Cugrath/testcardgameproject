@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="RoomShape" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/room_shape.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"h_room"
+display_name = "H Hall"
+layout = "11111111........11111111
+11111111........11111111
+NNNNNNNN........NNNNNNNN
+00000000........00000000
+00000000........00000000
+00000000........00000000
+00000000........00000000
+0000000000----0000000000
+0000000000----0000000000
+000000000000000000000000
+00000000........00000000
+00000000........00000000
+00000000........00000000
+SSSSSSSS........SSSSSSSS
+11111111........11111111
+11111111........11111111"
+player_spawn_cell = Vector2i(3, 4)
+enemy_spawn_cell = Vector2i(20, 11)
+enemy_spawn_candidates = Array[Vector2i]([Vector2i(20, 11), Vector2i(3, 11), Vector2i(20, 4), Vector2i(3, 4), Vector2i(2, 0), Vector2i(21, 0), Vector2i(2, 15), Vector2i(21, 15), Vector2i(11, 9)])

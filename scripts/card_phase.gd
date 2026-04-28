@@ -121,9 +121,20 @@ func _apply_room(room: RoomShape) -> void:
 		cell.set_bat_spawn(not v and bat_set.has(cell.cell_pos))
 		cell.set_enemy_spawn(not v and enemy_set.has(cell.cell_pos))
 		if not v and has_room:
-			cell.set_height(room.cell_height(cell.cell_pos))
+			var ch: int = room.cell_height(cell.cell_pos)
+			cell.set_height(ch)
+			var room_kind: int = room.cell_kind(cell.cell_pos)
+			var tkind: int = GridCell.TerrainKind.FLAT
+			if room_kind == RoomShape.CellKind.SLOPE:
+				tkind = GridCell.TerrainKind.SLOPE
+			elif room_kind == RoomShape.CellKind.STAIR:
+				tkind = GridCell.TerrainKind.STAIR
+			elif ch < 0:
+				tkind = GridCell.TerrainKind.PIT
+			cell.set_terrain(tkind, room.cell_slope_dir(cell.cell_pos))
 		else:
 			cell.set_height(0)
+			cell.set_terrain(GridCell.TerrainKind.FLAT)
 	if room_label != null:
 		room_label.text = "Room: %s — drop cards on cells" % (room.display_name if has_room else "?")
 
