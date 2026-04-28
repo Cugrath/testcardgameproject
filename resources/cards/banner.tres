@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"banner"
+display_name = "Banner"
+description = "Drops a flag whose 8m aura buffs allies (and you) — speed, damage, fire rate."
+cost = 2
+effect_type = 14
+effect_amount = 1
+rarity = 1
+upgraded_path = "res://resources/cards/banner_plus.tres"

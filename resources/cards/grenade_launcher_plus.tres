@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"grenade_launcher_plus"
+display_name = "Grenade Launcher+"
+description = "Bigger blast. Costs 1 less."
+cost = 1
+effect_type = 13
+effect_amount = 2
+rarity = 3
+is_upgraded = true

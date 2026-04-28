@@ -13,7 +13,7 @@ signal damaged(amount: int, source_pos: Vector3)
 @export var max_hp: int = 100
 @export var max_jumps: int = 2
 @export var melee_damage: int = 40
-@export var melee_range: float = 3.5
+@export var melee_range: float = 4.5
 @export var melee_cone_half_angle_deg: float = 45.0
 @export var melee_cooldown: float = 0.4
 @export var knockback_speed: float = 6.0
@@ -94,6 +94,34 @@ var _wall_normal: Vector3 = Vector3.ZERO
 var _wall_run_dir: Vector3 = Vector3.ZERO
 var _wallrun_cooldown_timer: float = 0.0
 var _default_fov: float = 75.0
+var _grabber: Node = null
+var _grab_timer: float = 0.0
+
+
+func is_grabbed() -> bool:
+	return _grab_timer > 0.0 and _grabber != null and is_instance_valid(_grabber)
+
+
+func set_grabbed(grabber: Node, duration: float) -> void:
+	# Crawler-style hold: lock movement but allow aim + shoot + melee.
+	# Auto-releases when duration elapses or grabber dies/invalidates.
+	if hp <= 0:
+		return
+	_grabber = grabber
+	_grab_timer = max(_grab_timer, duration)
+	# Cancel mobility states so we don't keep momentum during the hold.
+	_is_grappling = false
+	_dash_timer = 0.0
+	if _is_wallrunning:
+		_exit_wallrun()
+	velocity = Vector3.ZERO
+
+
+func release_grab(grabber: Node = null) -> void:
+	if grabber != null and grabber != _grabber:
+		return
+	_grabber = null
+	_grab_timer = 0.0
 
 
 func _ready() -> void:
@@ -141,6 +169,25 @@ func _physics_process(delta: float) -> void:
 		_dash_timer -= delta
 	if _wallrun_cooldown_timer > 0.0:
 		_wallrun_cooldown_timer -= delta
+
+	# Grab lock takes priority over movement: shooting + look still allowed.
+	if _grab_timer > 0.0:
+		_grab_timer -= delta
+		if _grabber == null or not is_instance_valid(_grabber) or (_grabber.has_method("is_dead") and _grabber.is_dead()):
+			release_grab()
+		elif _grab_timer <= 0.0:
+			release_grab()
+	if is_grabbed():
+		velocity = Vector3.ZERO
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if Input.is_action_pressed("shoot") and _rifle_timer <= 0.0:
+				_fire_rifle()
+			if Input.is_action_pressed("shotgun") and _shotgun_timer <= 0.0:
+				_fire_shotgun()
+		move_and_slide()
+		_update_camera_roll(delta)
+		_update_camera_fov(delta)
+		return
 
 	var grounded := is_on_floor()
 	if grounded:
@@ -386,6 +433,14 @@ func _try_grapple() -> void:
 
 
 func _fire_rifle() -> void:
+	# Per-fight weapon overrides — set by the GRENADE_LAUNCHER / TESLA_RIFLE
+	# cards. Each routes the rifle button to its alternate fire path.
+	if GameState.grenade_launcher_active:
+		_fire_grenade()
+		return
+	if GameState.tesla_rifle_active:
+		_fire_tesla_beam()
+		return
 	if rifle_ammo <= 0:
 		return
 	rifle_ammo -= 1
@@ -396,6 +451,63 @@ func _fire_rifle() -> void:
 	var hit_point := _hitscan(aim_from, forward, rifle_damage)
 	var tracer_from := aim_from + forward * 0.3
 	_spawn_tracer(tracer_from, hit_point, PLAYER_TRACER_COLOR)
+
+
+const GRENADE_PROJECTILE_SCRIPT := preload("res://scripts/grenade_projectile.gd")
+const GRENADE_AMMO_COST: int = 4
+# Tuned for arena-scale lobs: peak ~1.2m above muzzle, range ~15m. Old values
+# (25 m/s, 35°) launched the grenade ~10m up and ~60m far which felt like a mortar.
+const GRENADE_LAUNCH_SPEED: float = 16.0
+const GRENADE_PITCH_DEG: float = 18.0
+
+const TESLA_BEAM_COOLDOWN: float = 0.06    # ~16 ticks/sec when held
+const TESLA_BEAM_TRACER_COLOR := Color(0.55, 0.85, 1.00)
+var _tesla_tick_count: int = 0
+
+
+func _fire_grenade() -> void:
+	if rifle_ammo < GRENADE_AMMO_COST:
+		return
+	rifle_ammo -= GRENADE_AMMO_COST
+	_rifle_timer = rifle_cooldown * 3.0  # heavier weapon, slower follow-up
+	ammo_changed.emit()
+	var aim_from := camera.global_position + (-camera.global_transform.basis.z) * 0.5
+	var cam_basis := camera.global_transform.basis
+	var forward := -cam_basis.z
+	# Arc upward by GRENADE_PITCH_DEG so it lobs toward the target.
+	var pitch_rad := deg_to_rad(GRENADE_PITCH_DEG)
+	var launch_dir: Vector3 = (forward * cos(pitch_rad) + Vector3.UP * sin(pitch_rad)).normalized()
+	var grenade = GRENADE_PROJECTILE_SCRIPT.new()
+	grenade.damage = GameState.grenade_launcher_damage
+	grenade.blast_radius = GameState.grenade_launcher_blast_radius
+	get_tree().current_scene.add_child(grenade)
+	grenade.global_position = aim_from
+	# Exclude the player from the grenade's collisions so it can't detonate on
+	# our own capsule the moment it spawns — without this it falls + booms at
+	# our feet immediately.
+	grenade.ignore_collisions_with(self)
+	grenade.linear_velocity = launch_dir * GRENADE_LAUNCH_SPEED
+
+
+# Fast-firing beam mode — held LMB triggers this once per TESLA_BEAM_COOLDOWN.
+# Ammo is consumed every Nth tick (configurable via GameState) so it lasts a
+# while compared to the regular rifle.
+func _fire_tesla_beam() -> void:
+	if rifle_ammo <= 0:
+		return
+	_rifle_timer = TESLA_BEAM_COOLDOWN
+	_tesla_tick_count += 1
+	# Only consume ammo every Nth fire so the beam feels cheap.
+	var n: int = max(1, GameState.tesla_rifle_ammo_per_n_ticks)
+	if _tesla_tick_count % n == 0:
+		rifle_ammo -= 1
+		ammo_changed.emit()
+	var aim_from := camera.global_position
+	var forward := -camera.global_transform.basis.z
+	var dmg: int = GameState.tesla_rifle_damage
+	var hit_point := _hitscan(aim_from, forward, dmg)
+	var tracer_from := aim_from + forward * 0.3
+	_spawn_tracer(tracer_from, hit_point, TESLA_BEAM_TRACER_COLOR, 0.08, 0.08, 5.0)
 
 
 func _fire_shotgun() -> void:
@@ -465,7 +577,10 @@ func _melee() -> void:
 	params.exclude = [self]
 	params.collide_with_bodies = true
 	params.collide_with_areas = true
-	var hits := space.intersect_shape(params, 16)
+	# Bigger cap so enemies aren't filtered out when many floor/wall
+	# colliders fall inside the (now 4.5m) sphere — saturation at 16 was
+	# why melee stopped registering damage after the range bump.
+	var hits := space.intersect_shape(params, 64)
 	var seen: Dictionary = {}
 	var cone_half := deg_to_rad(melee_cone_half_angle_deg)
 	for h in hits:
@@ -525,3 +640,22 @@ func add_ammo(rifle: int, shotgun: int) -> void:
 	rifle_ammo = clampi(rifle_ammo + rifle, 0, max_rifle_ammo)
 	shotgun_ammo = clampi(shotgun_ammo + shotgun, 0, max_shotgun_ammo)
 	ammo_changed.emit()
+
+
+# Banner buffs: multiplicative overlays applied while inside the banner aura.
+# clear_banner_buff is given the same multipliers so it can divide them back
+# out — the banner stores them at apply time, so the values match at exit.
+func apply_banner_buff(speed_mult: float, damage_mult: float, fire_rate_mult: float) -> void:
+	speed = speed * speed_mult
+	melee_damage = int(round(melee_damage * damage_mult))
+	rifle_damage = int(round(rifle_damage * damage_mult))
+	rifle_cooldown = rifle_cooldown / fire_rate_mult
+	shotgun_cooldown = shotgun_cooldown / fire_rate_mult
+
+
+func clear_banner_buff(speed_mult: float, damage_mult: float, fire_rate_mult: float) -> void:
+	speed = speed / speed_mult
+	melee_damage = int(round(melee_damage / damage_mult))
+	rifle_damage = int(round(rifle_damage / damage_mult))
+	rifle_cooldown = rifle_cooldown * fire_rate_mult
+	shotgun_cooldown = shotgun_cooldown * fire_rate_mult

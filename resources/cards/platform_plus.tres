@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"platform_plus"
+display_name = "Floating Slab+"
+description = "Free. Spawns a 3-cell floating platform. Scroll to rotate."
+cost = 0
+effect_type = 1
+effect_amount = 1
+shape_mode = 1
+cell_count = 3
+is_upgraded = true

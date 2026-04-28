@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"black_hole_plus"
+display_name = "Black Hole+"
+description = "9m radius, much stronger pull."
+cost = 2
+effect_type = 12
+effect_amount = 1
+rarity = 2
+is_upgraded = true

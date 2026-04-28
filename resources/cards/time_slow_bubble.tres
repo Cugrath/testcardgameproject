@@ -11,3 +11,4 @@ cost = 2
 effect_type = 6
 effect_amount = 1
 rarity = 1
+upgraded_path = "res://resources/cards/time_slow_bubble_plus.tres"

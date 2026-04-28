@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="PassiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/passive_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"deeper_pockets"
+display_name = "Deeper Pockets"
+description = "+5 Gold per kill."
+rarity = 1
+effect_type = 9
+effect_amount = 5.0

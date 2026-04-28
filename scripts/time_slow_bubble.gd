@@ -12,6 +12,9 @@ func _ready() -> void:
 	_build_visuals()
 	body_entered.connect(_on_body_entered)
 	body_exited.connect(_on_body_exited)
+	# Projectiles are Area3D, not bodies — listen for those too.
+	area_entered.connect(_on_area_entered)
+	area_exited.connect(_on_area_exited)
 
 
 func _build_visuals() -> void:
@@ -46,3 +49,13 @@ func _on_body_entered(body: Node) -> void:
 func _on_body_exited(body: Node) -> void:
 	if body != null and body.has_method("apply_slow"):
 		body.apply_slow(-1)
+
+
+func _on_area_entered(area: Area3D) -> void:
+	if area != null and area.has_method("apply_slow"):
+		area.apply_slow(1)
+
+
+func _on_area_exited(area: Area3D) -> void:
+	if area != null and area.has_method("apply_slow"):
+		area.apply_slow(-1)

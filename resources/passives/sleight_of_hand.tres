@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="PassiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/passive_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"sleight_of_hand"
+display_name = "Sleight of Hand"
+description = "+1 Hand Size each card phase."
+rarity = 2
+effect_type = 7
+effect_amount = 1.0

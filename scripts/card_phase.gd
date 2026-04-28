@@ -23,6 +23,9 @@ var _view_deck_button: Button
 var _drag_card_data: CardData = null
 var _drag_direction: int = 0
 var _hovered_cell: Vector2i = Vector2i(-1, -1)
+var _drag_aoe_radius: float = 0.0
+var _drag_aoe_color: Color = Color(0, 0, 0, 0)
+const _PREVIEW_CELL_SIZE: float = 2.0  # matches fight_phase.CELL_SIZE
 var _dev_button: Button
 var _dev_panel: Control
 var _dev_grid: GridContainer
@@ -113,12 +116,16 @@ func _apply_room(room: RoomShape) -> void:
 	var bat_set: Dictionary = {}
 	for c in GameState.current_bat_spawns:
 		bat_set[c] = true
+	var crawler_set: Dictionary = {}
+	for c in GameState.current_crawler_spawns:
+		crawler_set[c] = true
 	var player_cell: Vector2i = room.player_spawn_cell if has_room else Vector2i(-1, -1)
 	for cell in _grid_cells:
 		var v := has_room and not room.is_valid(cell.cell_pos)
 		cell.set_void(v)
 		cell.set_player_spawn(not v and has_room and cell.cell_pos == player_cell)
 		cell.set_bat_spawn(not v and bat_set.has(cell.cell_pos))
+		cell.set_crawler_spawn(not v and crawler_set.has(cell.cell_pos))
 		cell.set_enemy_spawn(not v and enemy_set.has(cell.cell_pos))
 		if not v and has_room:
 			var ch: int = room.cell_height(cell.cell_pos)
@@ -166,25 +173,35 @@ func _refresh_status() -> void:
 
 
 func _refresh_queue_view() -> void:
-	for cell in _grid_cells:
-		cell.set_occupied(false)
-		var base_marker := ""
-		if cell.is_player_spawn:
-			base_marker = "P"
-		elif cell.is_bat_spawn:
-			base_marker = "v"
-		elif cell.is_enemy_spawn:
-			base_marker = "E"
-		cell.set_marker(base_marker)
-
+	# Collect every queued mod glyph that overlaps each cell so we can stack
+	# them in the marker label.
+	var stacks: Dictionary = {}
 	for mod in GameState.queued_modifiers:
 		var glyph: String = _glyph_for(mod.get("type", -1))
-		var cells: Array = mod.get("cells", [])
-		for c in cells:
-			if _grid_by_pos.has(c):
-				var cell: GridCell = _grid_by_pos[c]
-				cell.set_occupied(true)
-				cell.set_marker(glyph)
+		for c in mod.get("cells", []):
+			if not stacks.has(c):
+				stacks[c] = []
+			stacks[c].append(glyph)
+	for cell in _grid_cells:
+		var stack: Array = stacks.get(cell.cell_pos, [])
+		cell.set_occupied(not stack.is_empty())
+		var marker: String = ""
+		if not stack.is_empty():
+			if stack.size() <= 3:
+				marker = "".join(stack)
+			else:
+				# Beyond 3 stacks: show the first two glyphs + "+".
+				marker = str(stack[0]) + str(stack[1]) + "+"
+		else:
+			if cell.is_player_spawn:
+				marker = "P"
+			elif cell.is_crawler_spawn:
+				marker = "C"
+			elif cell.is_bat_spawn:
+				marker = "v"
+			elif cell.is_enemy_spawn:
+				marker = "E"
+		cell.set_marker(marker)
 	_refresh_status()
 
 
@@ -223,18 +240,45 @@ func _start_drag_preview() -> void:
 			_drag_card_data = GameState.hand[idx]
 	_drag_direction = 0
 	_hovered_cell = Vector2i(-1, -1)
+	if _drag_card_data != null:
+		_drag_aoe_radius = _drag_card_data.aoe_radius()
+		_drag_aoe_color = _drag_card_data.aoe_color()
+	else:
+		_drag_aoe_radius = 0.0
+		_drag_aoe_color = Color(0, 0, 0, 0)
 	for cell in _grid_cells:
 		cell.set_drag_active(true)
 		cell.set_shape_preview(false, true)
+		cell.set_aoe_overlay(false)
 
 
 func _end_drag_preview() -> void:
 	_drag_card_data = null
 	_drag_direction = 0
 	_hovered_cell = Vector2i(-1, -1)
+	_drag_aoe_radius = 0.0
+	_drag_aoe_color = Color(0, 0, 0, 0)
 	for cell in _grid_cells:
 		cell.set_drag_active(false)
 		cell.set_shape_preview(false, true)
+		cell.set_aoe_overlay(false)
+
+
+func _refresh_aoe_preview() -> void:
+	if _drag_aoe_radius <= 0.0 or _hovered_cell.x < 0:
+		for cell in _grid_cells:
+			cell.set_aoe_overlay(false)
+		return
+	# Convert world-meter radius to grid-cell distance (cell side = 2m).
+	var radius_cells: float = _drag_aoe_radius / _PREVIEW_CELL_SIZE
+	var radius_sq: float = radius_cells * radius_cells
+	for cell in _grid_cells:
+		var dx: float = float(cell.cell_pos.x - _hovered_cell.x)
+		var dy: float = float(cell.cell_pos.y - _hovered_cell.y)
+		if dx * dx + dy * dy <= radius_sq:
+			cell.set_aoe_overlay(true, _drag_aoe_color)
+		else:
+			cell.set_aoe_overlay(false)
 
 
 func _input(event: InputEvent) -> void:
@@ -260,6 +304,7 @@ func _on_cell_hover_changed(pos: Vector2i, is_hovering: bool) -> void:
 	elif _hovered_cell == pos:
 		_hovered_cell = Vector2i(-1, -1)
 	_refresh_shape_preview()
+	_refresh_aoe_preview()
 
 
 func _refresh_shape_preview() -> void:
@@ -385,10 +430,20 @@ func _populate_dev_panel() -> void:
 	for child in _dev_grid.get_children():
 		child.queue_free()
 	var cards: Array[CardData] = []
+	# Include both base + upgraded variants so testers can grab any card.
+	var seen: Dictionary = {}
 	for p in GameState.REWARD_CARD_PATHS:
 		var res := load(p)
-		if res is CardData:
+		if res is CardData and not seen.has(p):
 			cards.append(res)
+			seen[p] = true
+			# Pull in the +variant if the base has one wired up.
+			var base: CardData = res as CardData
+			if not base.upgraded_path.is_empty() and not seen.has(base.upgraded_path):
+				var up_res := load(base.upgraded_path)
+				if up_res is CardData:
+					cards.append(up_res)
+					seen[base.upgraded_path] = true
 	cards.sort_custom(func(a: CardData, b: CardData) -> bool: return a.display_name < b.display_name)
 	for card in cards:
 		var col := VBoxContainer.new()

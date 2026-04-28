@@ -9,12 +9,13 @@ enum State { COOLDOWN, CHARGING }
 @export var max_hp: int = 50
 @export var fire_interval: float = 0.5
 @export var charge_time: float = 1.5
-@export var aim_speed: float = 0.5
+@export var aim_speed: float = 1.2
 @export var damage: int = 12
 @export var sight_range: float = 30.0
 
 const TRACER_SCRIPT := preload("res://scripts/tracer.gd")
 const DAMAGE_NUMBER_SCRIPT := preload("res://scripts/damage_number.gd")
+const TURRET_PROJECTILE_SCRIPT := preload("res://scripts/turret_projectile.gd")
 const TURRET_TRACER_COLOR := Color(1.0, 0.2, 0.2)
 const HIT_FLASH_COLOR := Color(1.0, 1.0, 1.0)
 const HIT_FLASH_TIME: float = 0.12
@@ -76,6 +77,48 @@ func _ready() -> void:
 	hp_changed.emit(hp, max_hp)
 
 
+func apply_act_tint(tint: Color) -> void:
+	if tint == Color(1, 1, 1):
+		return
+	_body_base_color = _body_base_color * tint
+	_eye_base_color = _eye_base_color * tint
+	if _body_mesh != null:
+		var m := _body_mesh.material_override as StandardMaterial3D
+		if m != null:
+			m.albedo_color = _body_base_color
+			if m.emission_enabled:
+				m.emission = _body_base_color
+	if _eye_mesh != null:
+		var em := _eye_mesh.material_override as StandardMaterial3D
+		if em != null:
+			em.albedo_color = _eye_base_color
+			if em.emission_enabled:
+				em.emission = _eye_base_color
+
+
+func set_elite(value: bool) -> void:
+	if not value:
+		return
+	# Stat bumps already applied by fight_phase._apply_elite; this method just
+	# handles the visual tint. Shift body toward bright orange and bump eye
+	# emission energy so they read as distinct in the room.
+	_body_base_color = Color(1.0, 0.55, 0.10)
+	_eye_base_color = Color(1.0, 0.9, 0.3)
+	if _body_mesh != null:
+		var m := _body_mesh.material_override as StandardMaterial3D
+		if m != null:
+			m.albedo_color = _body_base_color
+			if m.emission_enabled:
+				m.emission = _body_base_color
+				m.emission_energy_multiplier = 1.2
+	if _eye_mesh != null:
+		var em := _eye_mesh.material_override as StandardMaterial3D
+		if em != null:
+			em.albedo_color = _eye_base_color
+			em.emission = _eye_base_color
+			em.emission_energy_multiplier = 4.0
+
+
 func set_friendly(value: bool) -> void:
 	is_friendly = value
 	if value:
@@ -112,6 +155,20 @@ func _apply_friendly_visuals() -> void:
 
 func apply_slow(delta_count: int) -> void:
 	_slow_count = max(0, _slow_count + delta_count)
+
+
+func apply_banner_buff(_speed_mult: float, damage_mult: float, fire_rate_mult: float) -> void:
+	damage = int(round(damage * damage_mult))
+	aim_speed = aim_speed * fire_rate_mult
+	charge_time = charge_time / fire_rate_mult
+	fire_interval = fire_interval / fire_rate_mult
+
+
+func clear_banner_buff(_speed_mult: float, damage_mult: float, fire_rate_mult: float) -> void:
+	damage = int(round(damage / damage_mult))
+	aim_speed = aim_speed / fire_rate_mult
+	charge_time = charge_time * fire_rate_mult
+	fire_interval = fire_interval * fire_rate_mult
 
 
 func is_dead() -> bool:
@@ -266,16 +323,17 @@ func _update_warning_beam() -> void:
 
 
 func _fire_laser() -> void:
+	# Now spawns a slow-able projectile instead of an instant hitscan. The
+	# projectile inherits the time-bubble slow channel via apply_slow on entry.
 	var from := _muzzle_pos()
-	var dmg_hit := _raycast_aim(false)
-	if dmg_hit and dmg_hit.has("collider"):
-		var c = dmg_hit.collider
-		if c == _target and c != null and c.has_method("take_damage"):
-			if c.is_in_group("player"):
-				c.take_damage(damage, global_position)
-			else:
-				c.take_damage(damage)
-	_spawn_shot_beam(from, _visual_endpoint())
+	var dir := -global_transform.basis.z
+	var proj = TURRET_PROJECTILE_SCRIPT.new()
+	proj.damage = damage
+	get_parent().add_child(proj)
+	proj.setup(from, dir, damage, self)
+	# Brief muzzle flash tracer (short, visual only) so the fire moment reads.
+	var flash_to: Vector3 = from + dir * 1.2
+	_spawn_shot_beam(from, flash_to)
 	_clear_warning_beam()
 	_state = State.COOLDOWN
 	_state_timer = fire_interval

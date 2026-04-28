@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"jump_pad_plus"
+display_name = "Spring Loaded+"
+description = "Free. Drops 2 jump pads anywhere."
+cost = 0
+effect_type = 0
+effect_amount = 2
+is_upgraded = true

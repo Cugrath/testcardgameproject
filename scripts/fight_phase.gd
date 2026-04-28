@@ -5,11 +5,25 @@ const ENEMY_SCENE := preload("res://scenes/enemy_turret.tscn")
 const JUMP_PAD_SCENE := preload("res://scenes/jump_pad.tscn")
 const HEALTH_PACK_SCENE := preload("res://scenes/health_pack.tscn")
 const BAT_SCRIPT := preload("res://scripts/enemy_bat.gd")
+const CRAWLER_SCRIPT := preload("res://scripts/enemy_crawler.gd")
 const AMMO_CRATE_SCRIPT := preload("res://scripts/ammo_crate.gd")
 const EXPLOSIVE_BARREL_SCRIPT := preload("res://scripts/explosive_barrel.gd")
 const TIME_SLOW_BUBBLE_SCRIPT := preload("res://scripts/time_slow_bubble.gd")
 const GRAPPLING_HOOK_ANCHOR_SCRIPT := preload("res://scripts/grappling_hook_anchor.gd")
 const DECOY_PLAYER_SCRIPT := preload("res://scripts/decoy_player.gd")
+const TESLA_COIL_SCRIPT := preload("res://scripts/tesla_coil.gd")
+const HEAL_TURRET_SCRIPT := preload("res://scripts/heal_turret.gd")
+const BLACK_HOLE_SCRIPT := preload("res://scripts/black_hole.gd")
+const BANNER_SCRIPT := preload("res://scripts/banner.gd")
+const AMMO_PICKUP_SCRIPT := preload("res://scripts/ammo_pickup.gd")
+# 70% rifle / 30% shotgun on enemy drop.
+const AMMO_PICKUP_SHOTGUN_CHANCE: float = 0.30
+# Per-kind drop chance. Bats are weak so they drop less; turrets/crawlers drop
+# at a flat 30%. Boss always drops.
+const AMMO_DROP_CHANCE_TURRET: float = 0.30
+const AMMO_DROP_CHANCE_CRAWLER: float = 0.30
+const AMMO_DROP_CHANCE_BAT: float = 0.10
+const AMMO_DROP_CHANCE_BOSS: float = 1.0
 
 const CELL_SIZE: float = 2.0
 const STEP_HEIGHT: float = 1.2
@@ -38,10 +52,11 @@ var _battle_result_label: Label
 const FLASH_PEAK: float = 0.45
 const FLASH_DECAY: float = 2.5
 
-var _arena_root: Node3D
+var _arena_root: NavigationRegion3D
 var _player: PlayerController
 var _turrets: Array[EnemyTurret] = []
 var _bats: Array = []
+var _crawlers: Array = []
 var _bat_altitude: float = 6.0
 var _arena_half_x: float = 15.0
 var _arena_half_z: float = 15.0
@@ -50,6 +65,8 @@ var _current_wave_index: int = -1
 var _wave_label: Label
 var _turret_cells: Dictionary = {}
 var _flash_tween: Tween
+# Track which enemies are elites for gold rewards.
+var _elite_set: Dictionary = {}  # instance_id -> true
 
 
 func _ready() -> void:
@@ -156,6 +173,9 @@ func _has_alive_hostile() -> bool:
 	for b in _bats:
 		if is_instance_valid(b) and b.hp > 0:
 			return true
+	for c in _crawlers:
+		if is_instance_valid(c) and c.hp > 0:
+			return true
 	return false
 
 
@@ -164,6 +184,15 @@ func _advance_wave() -> void:
 		var next_index: int = _current_wave_index + 1
 		if next_index >= GameState.current_waves.size():
 			_ended = true
+			# Per-fight base gold (elite multiplier + boss flat bonus on top).
+			var base_gold: int = GameState.GOLD_PER_FIGHT_BASE
+			if GameState.is_elite_fight:
+				base_gold = int(round(base_gold * GameState.GOLD_ELITE_FIGHT_MULT))
+			if GameState.is_boss_fight:
+				base_gold += GameState.GOLD_BOSS_FIGHT_BASE
+			GameState.add_gold(base_gold)
+			GameState.grenade_launcher_active = false  # consumable: 1 fight only
+			GameState.tesla_rifle_active = false
 			GameState.save_player_stats(_player)
 			_show_battle_result("BATTLE WON", Color(1, 0.95, 0.4))
 			await get_tree().create_timer(1.5).timeout
@@ -183,8 +212,23 @@ func _advance_wave() -> void:
 
 
 func _build_arena() -> void:
-	_arena_root = Node3D.new()
+	_arena_root = NavigationRegion3D.new()
 	_arena_root.name = "Arena"
+	var nav_mesh := NavigationMesh.new()
+	nav_mesh.agent_radius = 0.4
+	nav_mesh.agent_height = 0.9
+	nav_mesh.agent_max_climb = 1.3
+	nav_mesh.agent_max_slope = 50.0
+	nav_mesh.cell_size = 0.25
+	# Match the navigation map's default cell_height (0.25) so the bake
+	# doesn't warn about rasterization mismatch.
+	nav_mesh.cell_height = 0.25
+	# Parse static colliders directly instead of GPU meshes (avoids the
+	# expensive RenderingServer round-trip during runtime bake). Uses the
+	# setter method instead of property assignment because the property
+	# accessor name varies across Godot 4.x point releases.
+	nav_mesh.set_parsed_geometry_type(NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS)
+	_arena_root.navigation_mesh = nav_mesh
 	add_child(_arena_root)
 	var room: RoomShape = GameState.current_room
 	if room == null:
@@ -195,6 +239,9 @@ func _build_arena() -> void:
 	_bat_altitude = float(room.max_height()) * STEP_HEIGHT + BAT_ALTITUDE_OFFSET
 	_build_floor(room)
 	_build_walls(room)
+	# Synchronous bake so crawlers spawn with a valid navmesh; otherwise
+	# they sit still until the threaded bake finishes a few frames later.
+	_arena_root.bake_navigation_mesh(false)
 
 
 func _build_floor(room: RoomShape) -> void:
@@ -209,15 +256,16 @@ func _build_floor(room: RoomShape) -> void:
 	var flat_meshes: Array[BoxMesh] = []
 	var flat_center_ys: PackedFloat32Array = PackedFloat32Array()
 	flat_center_ys.resize(heights)
+	var arena_tint: Color = GameState.act_arena_tint()
 	for i in heights:
 		var h: int = min_h + i
 		var t: float = float(i) / float(maxi(1, heights - 1))
 		var m := StandardMaterial3D.new()
 		if h < 0:
 			# Pit floor: cool dark cyan tint so it reads as "down".
-			m.albedo_color = Color(0.16, 0.20, 0.24)
+			m.albedo_color = Color(0.16, 0.20, 0.24) * arena_tint
 		else:
-			m.albedo_color = Color(0.3, 0.3, 0.35).lerp(Color(0.55, 0.55, 0.62), t)
+			m.albedo_color = Color(0.3, 0.3, 0.35).lerp(Color(0.55, 0.55, 0.62), t) * arena_tint
 		flat_mats.append(m)
 		var top_y: float = float(h) * STEP_HEIGHT
 		var size_y: float = top_y - FLOOR_BOTTOM_Y
@@ -233,9 +281,9 @@ func _build_floor(room: RoomShape) -> void:
 	var slope_meshes: Dictionary = {}  # key Vector2i(base_h, dir) -> ArrayMesh
 	var stair_meshes: Dictionary = {}  # key Vector2i(base_h, dir) -> ArrayMesh
 	var slope_mat := StandardMaterial3D.new()
-	slope_mat.albedo_color = Color(0.32, 0.40, 0.46)
+	slope_mat.albedo_color = Color(0.32, 0.40, 0.46) * arena_tint
 	var stair_mat := StandardMaterial3D.new()
-	stair_mat.albedo_color = Color(0.46, 0.40, 0.32)
+	stair_mat.albedo_color = Color(0.46, 0.40, 0.32) * arena_tint
 	for cell in room.valid_cells():
 		var kind: int = room.cell_kind(cell)
 		var pos_xz := _cell_xz(cell)
@@ -418,7 +466,7 @@ func _build_walls(room: RoomShape) -> void:
 	body.name = "Walls"
 	_arena_root.add_child(body)
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.4, 0.4, 0.5)
+	mat.albedo_color = Color(0.4, 0.4, 0.5) * GameState.act_arena_tint()
 	var wall_top_y: float = maxf(WALL_MIN_HEIGHT, float(room.max_height()) * STEP_HEIGHT + WALL_JUMP_MARGIN)
 	var wall_size_y: float = wall_top_y - FLOOR_BOTTOM_Y
 	var wall_center_y: float = (wall_top_y + FLOOR_BOTTOM_Y) * 0.5
@@ -528,11 +576,13 @@ func _spawn_wave(index: int) -> void:
 		return
 	_turrets.clear()
 	_bats.clear()
+	_crawlers.clear()
 	var wave: Dictionary = GameState.current_waves[index]
 	var turret_cells: Array = wave.get("turret_cells", [])
 	var bat_cells: Array = wave.get("bat_cells", [])
+	var crawler_cells: Array = wave.get("crawler_cells", [])
 	var room: RoomShape = GameState.current_room
-	if index == 0 and turret_cells.is_empty() and bat_cells.is_empty() and room != null and room.is_valid(room.enemy_spawn_cell):
+	if index == 0 and turret_cells.is_empty() and bat_cells.is_empty() and crawler_cells.is_empty() and room != null and room.is_valid(room.enemy_spawn_cell):
 		turret_cells = [room.enemy_spawn_cell]
 	var converter_cells: Dictionary = _collect_converter_cells()
 	for cell in turret_cells:
@@ -549,7 +599,11 @@ func _spawn_wave(index: int) -> void:
 		spawn_root.add_child(enemy)
 		_turret_cells[cell] = enemy
 		if not friendly:
-			enemy.died.connect(_on_enemy_died)
+			_apply_act_scaling(enemy)
+			if GameState.is_elite_fight or GameState.is_boss_fight:
+				_apply_elite(enemy)
+				_elite_set[enemy.get_instance_id()] = true
+			enemy.died.connect(_on_hostile_died.bind("turret", enemy))
 			_turrets.append(enemy)
 	for cell in bat_cells:
 		var bat = BAT_SCRIPT.new()
@@ -560,8 +614,27 @@ func _spawn_wave(index: int) -> void:
 			bat.set_friendly(true)
 		spawn_root.add_child(bat)
 		if not friendly:
-			bat.died.connect(_on_enemy_died)
+			_apply_act_scaling(bat)
+			if GameState.is_elite_fight or GameState.is_boss_fight:
+				_apply_elite(bat)
+				_elite_set[bat.get_instance_id()] = true
+			bat.died.connect(_on_hostile_died.bind("bat", bat))
 			_bats.append(bat)
+	for cell in crawler_cells:
+		var crawler = CRAWLER_SCRIPT.new()
+		var jitter2 := Vector3(randf_range(-0.4, 0.4), 0.0, randf_range(-0.4, 0.4))
+		crawler.position = _cell_to_world(cell) + Vector3(0, 0.5, 0) + jitter2
+		var friendly2 := converter_cells.has(cell)
+		if friendly2:
+			crawler.set_friendly(true)
+		spawn_root.add_child(crawler)
+		if not friendly2:
+			_apply_act_scaling(crawler)
+			if GameState.is_elite_fight or GameState.is_boss_fight:
+				_apply_elite(crawler)
+				_elite_set[crawler.get_instance_id()] = true
+			crawler.died.connect(_on_hostile_died.bind("crawler", crawler))
+			_crawlers.append(crawler)
 	_show_wave_indicator(index + 1, GameState.current_waves.size())
 	_update_enemy_count_label()
 
@@ -576,27 +649,63 @@ func _collect_converter_cells() -> Dictionary:
 
 
 func _spawn_modifiers() -> void:
+	# Track a per-cell "stack height" so subsequent mods spawn on top of any
+	# surface (platform/cover) already placed there. Volume mods (jump pad,
+	# AoE bubbles, etc.) spawn at the current stack height but don't push it.
+	var stack_offsets: Dictionary = {}
 	for mod in GameState.queued_modifiers:
 		var cells: Array = mod.get("cells", [])
 		var effect_type: int = int(mod.get("type", -1))
 		var shape_mode: int = int(mod.get("shape_mode", 0))
+		var is_upgraded: bool = bool(mod.get("is_upgraded", false))
+		var surface_inc: float = _surface_top_increment(effect_type)
 		if shape_mode == CardData.ShapeMode.LINE and cells.size() > 1:
-			_spawn_line(effect_type, cells)
+			var max_offset: float = 0.0
+			for c in cells:
+				max_offset = maxf(max_offset, float(stack_offsets.get(c, 0.0)))
+			_spawn_line(effect_type, cells, max_offset)
+			if surface_inc > 0.0:
+				# The line mesh's top sits at avg_floor + max_offset + surface_inc.
+				# Each cell's new offset is that top minus its own floor, so the
+				# next mod stacks correctly even when the line crosses a slope.
+				var first_floor: float = _cell_to_world(cells[0]).y
+				var last_floor: float = _cell_to_world(cells[cells.size() - 1]).y
+				var avg_floor: float = (first_floor + last_floor) * 0.5
+				var line_top_y: float = avg_floor + max_offset + surface_inc
+				for c in cells:
+					var cell_floor: float = _cell_to_world(c).y
+					var new_offset: float = line_top_y - cell_floor
+					stack_offsets[c] = maxf(float(stack_offsets.get(c, 0.0)), new_offset)
 		else:
 			for c in cells:
-				var pos := _cell_to_world(c)
-				_spawn_one(effect_type, pos)
+				var offset: float = float(stack_offsets.get(c, 0.0))
+				var pos := _cell_to_world(c) + Vector3(0, offset, 0)
+				_spawn_one(effect_type, pos, is_upgraded)
+				if surface_inc > 0.0:
+					stack_offsets[c] = offset + surface_inc
 
 
-func _spawn_line(effect_type: int, cells: Array) -> void:
+func _surface_top_increment(effect_type: int) -> float:
+	# How far above the spawn surface this mod's "stand-on" top sits. 0 means
+	# the mod is a volume effect that doesn't contribute a new stand-on level.
+	match effect_type:
+		CardData.EffectType.PLATFORM:
+			return 3.2  # 3.0 center + 0.2 half-thickness
+		CardData.EffectType.COVER:
+			return 2.0  # 1.0 center + 1.0 half-height
+	return 0.0
+
+
+func _spawn_line(effect_type: int, cells: Array, stack_y: float = 0.0) -> void:
 	var n: int = cells.size()
 	if n < 2:
 		if n == 1:
-			_spawn_one(effect_type, _cell_to_world(cells[0]))
+			_spawn_one(effect_type, _cell_to_world(cells[0]) + Vector3(0, stack_y, 0))
 		return
 	var first_world: Vector3 = _cell_to_world(cells[0])
 	var last_world: Vector3 = _cell_to_world(cells[n - 1])
 	var center: Vector3 = (first_world + last_world) * 0.5
+	center.y += stack_y
 	var step: float = first_world.distance_to(_cell_to_world(cells[1]))
 	var span: float = step * float(n - 1) + CELL_SIZE
 	var dx: float = last_world.x - first_world.x
@@ -615,7 +724,7 @@ func _spawn_line(effect_type: int, cells: Array) -> void:
 			modifiers_root.add_child(p)
 
 
-func _spawn_one(effect_type: int, pos: Vector3) -> void:
+func _spawn_one(effect_type: int, pos: Vector3, is_upgraded: bool = false) -> void:
 	match effect_type:
 		CardData.EffectType.JUMP_PAD:
 			var jp := JUMP_PAD_SCENE.instantiate()
@@ -656,6 +765,60 @@ func _spawn_one(effect_type: int, pos: Vector3) -> void:
 			modifiers_root.add_child(d)
 		CardData.EffectType.ENEMY_CONVERTER:
 			pass
+		CardData.EffectType.TESLA_COIL:
+			var tc = TESLA_COIL_SCRIPT.new()
+			tc.chains = is_upgraded
+			tc.position = pos
+			modifiers_root.add_child(tc)
+		CardData.EffectType.HEAL_TURRET:
+			var ht = HEAL_TURRET_SCRIPT.new()
+			if is_upgraded:
+				ht.fire_interval = 4.0
+				ht.heal_amount = 35
+			ht.position = pos
+			modifiers_root.add_child(ht)
+		CardData.EffectType.BLACK_HOLE:
+			var bh = BLACK_HOLE_SCRIPT.new()
+			if is_upgraded:
+				bh.radius = 9.0
+				bh.pull_strength = 26.0
+			bh.position = pos + Vector3(0, 1.0, 0)
+			modifiers_root.add_child(bh)
+		CardData.EffectType.GRENADE_LAUNCHER:
+			GameState.grenade_launcher_active = true
+			if is_upgraded:
+				GameState.grenade_launcher_damage = 90
+				GameState.grenade_launcher_blast_radius = 7.5
+			else:
+				GameState.grenade_launcher_damage = 60
+				GameState.grenade_launcher_blast_radius = 5.0
+		CardData.EffectType.TESLA_RIFLE:
+			GameState.tesla_rifle_active = true
+			if is_upgraded:
+				GameState.tesla_rifle_damage = 14
+				GameState.tesla_rifle_ammo_per_n_ticks = 7
+			else:
+				GameState.tesla_rifle_damage = 8
+				GameState.tesla_rifle_ammo_per_n_ticks = 5
+		CardData.EffectType.BANNER:
+			var banner = BANNER_SCRIPT.new()
+			if is_upgraded:
+				banner.radius = 12.0
+				banner.speed_mult = 1.30
+				banner.damage_mult = 1.40
+				banner.fire_rate_mult = 1.45
+			banner.position = pos
+			modifiers_root.add_child(banner)
+		CardData.EffectType.SCARAB:
+			# Spawn a friendly bat at the placed cell. Its set_friendly buffs
+			# stats; it joins the friendly_enemy group automatically in _ready.
+			var scarab_count: int = 2 if is_upgraded else 1
+			for i in scarab_count:
+				var scarab_bat = BAT_SCRIPT.new()
+				scarab_bat.set_friendly(true)
+				var jitter := Vector3(randf_range(-0.5, 0.5), 0, randf_range(-0.5, 0.5))
+				scarab_bat.position = pos + Vector3(0, 4.0, 0) + jitter
+				spawn_root.add_child(scarab_bat)
 
 
 func _make_platform() -> StaticBody3D:
@@ -689,6 +852,7 @@ func _update_enemy_count_label() -> void:
 		return
 	var turrets_total: int = _turrets.size()
 	var bats_total: int = _bats.size()
+	var crawlers_total: int = _crawlers.size()
 	var turrets_killed: int = 0
 	for t in _turrets:
 		if not is_instance_valid(t) or t.hp <= 0:
@@ -697,7 +861,11 @@ func _update_enemy_count_label() -> void:
 	for b in _bats:
 		if not is_instance_valid(b) or b.hp <= 0:
 			bats_killed += 1
-	enemy_hp_label.text = "Turrets killed: %d / %d   Bats killed: %d / %d" % [turrets_killed, turrets_total, bats_killed, bats_total]
+	var crawlers_killed: int = 0
+	for c in _crawlers:
+		if not is_instance_valid(c) or c.hp <= 0:
+			crawlers_killed += 1
+	enemy_hp_label.text = "Turrets %d/%d  Bats %d/%d  Crawlers %d/%d" % [turrets_killed, turrets_total, bats_killed, bats_total, crawlers_killed, crawlers_total]
 
 
 func _update_ammo_ui() -> void:
@@ -719,12 +887,58 @@ func _on_player_died() -> void:
 	if _ended:
 		return
 	_ended = true
+	GameState.grenade_launcher_active = false
+	GameState.tesla_rifle_active = false
 	GameState.save_player_stats(_player)
-	_show_battle_result("BATTLE LOST", Color(1, 0.4, 0.4))
+	_show_battle_result("RUN FAILED", Color(1, 0.4, 0.4))
 	await get_tree().create_timer(2.0).timeout
-	GameState.end_fight_phase()
+	GameState.start_game_over_phase(false)
 
 
+func _on_hostile_died(kind: String, who: Node) -> void:
+	# Gold reward — bosses use their own constant; enemies in elite fights add
+	# the elite bonus.
+	var elite: bool = false
+	if who != null:
+		elite = _elite_set.has(who.get_instance_id())
+	var gold_kind: String = kind
+	if GameState.is_boss_fight:
+		gold_kind = "boss"
+	GameState.add_gold(GameState.gold_for_enemy(gold_kind, elite))
+	_maybe_drop_ammo_pickup(who, kind)
+	_update_enemy_count_label()
+	if _ended:
+		return
+	if _has_alive_hostile():
+		return
+	await _advance_wave()
+
+
+func _maybe_drop_ammo_pickup(source: Node, kind: String) -> void:
+	if source == null or not is_instance_valid(source):
+		return
+	var chance: float = 0.0
+	if GameState.is_boss_fight:
+		chance = AMMO_DROP_CHANCE_BOSS
+	else:
+		match kind:
+			"turret": chance = AMMO_DROP_CHANCE_TURRET
+			"crawler": chance = AMMO_DROP_CHANCE_CRAWLER
+			"bat": chance = AMMO_DROP_CHANCE_BAT
+	if randf() >= chance:
+		return
+	var pickup = AMMO_PICKUP_SCRIPT.new()
+	pickup.kind = AmmoPickup.Kind.SHOTGUN if randf() < AMMO_PICKUP_SHOTGUN_CHANCE else AmmoPickup.Kind.RIFLE
+	# Spawn above the dead enemy; the pickup's own floor-sense will keep it
+	# from sinking once gravity / motion bring it back down.
+	var pos: Vector3 = source.global_position + Vector3(0, 1.0, 0) if "global_position" in source else Vector3.ZERO
+	spawn_root.add_child(pickup)
+	pickup.global_position = pos
+
+
+# Backwards-compat shim — anything that still emits `died()` without binding
+# falls through here. Elite/boss gold won't apply (kind unknown), so this is
+# only a fallback path; the real connections use _on_hostile_died.
 func _on_enemy_died() -> void:
 	_update_enemy_count_label()
 	if _ended:
@@ -732,6 +946,37 @@ func _on_enemy_died() -> void:
 	if _has_alive_hostile():
 		return
 	await _advance_wave()
+
+
+func _apply_elite(enemy: Node) -> void:
+	# Stub: red tint + ~50% HP, ~25% speed bumps. Replace with real abilities
+	# later. Property accesses are guarded so each enemy only uses what it has.
+	if "max_hp" in enemy:
+		var bump_mult: float = 2.0 if GameState.is_boss_fight else 1.5
+		enemy.max_hp = int(enemy.max_hp * bump_mult)
+		if "hp" in enemy:
+			enemy.hp = enemy.max_hp
+	if "speed" in enemy:
+		enemy.speed = enemy.speed * 1.25
+	if enemy.has_method("set_elite"):
+		enemy.set_elite(true)
+
+
+# Per-act scaling applied to every spawned enemy — runs BEFORE _apply_elite
+# (when applicable) so elite multipliers stack on top of act multipliers.
+func _apply_act_scaling(enemy: Node) -> void:
+	var hp_mult: float = GameState.act_hp_mult()
+	var spd_mult: float = GameState.act_speed_mult()
+	if "max_hp" in enemy and hp_mult != 1.0:
+		enemy.max_hp = int(round(enemy.max_hp * hp_mult))
+		if "hp" in enemy:
+			enemy.hp = enemy.max_hp
+	if "speed" in enemy and spd_mult != 1.0:
+		enemy.speed = enemy.speed * spd_mult
+	# Tint: blend albedo of body/eye materials toward the act color. Each
+	# enemy already has a tint method we can call; otherwise modulate the node.
+	if enemy.has_method("apply_act_tint"):
+		enemy.apply_act_tint(GameState.act_enemy_tint())
 
 
 func _exit_tree() -> void:

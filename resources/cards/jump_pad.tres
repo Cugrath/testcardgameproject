@@ -10,3 +10,4 @@ description = "Adds a jump pad to the arena."
 cost = 1
 effect_type = 0
 effect_amount = 1
+upgraded_path = "res://resources/cards/jump_pad_plus.tres"

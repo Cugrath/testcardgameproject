@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"tesla_rifle"
+display_name = "Tesla Rifle"
+description = "This fight only: LMB fires a continuous lightning beam (fast, low damage). Costs 1 rifle ammo every 5 hits."
+cost = 2
+effect_type = 16
+effect_amount = 1
+rarity = 2
+upgraded_path = "res://resources/cards/tesla_rifle_plus.tres"

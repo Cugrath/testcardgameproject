@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"grappling_hook_plus"
+display_name = "Grappling Hook+"
+description = "Free. Drops 2 anchors."
+cost = 0
+effect_type = 7
+effect_amount = 2
+rarity = 2
+is_upgraded = true

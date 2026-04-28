@@ -6,13 +6,13 @@ signal died
 const DAMAGE_NUMBER_SCRIPT := preload("res://scripts/damage_number.gd")
 
 @export var max_hp: int = 1
-@export var speed: float = 6.0
+@export var speed: float = 8.0
 @export var contact_damage: int = 7
 @export var contact_radius: float = 1.2
 @export var hover_height: float = 4.0
 @export var swoop_near: float = 2.0
 @export var swoop_far: float = 6.0
-@export var attack_cooldown_duration: float = 0.6
+@export var attack_cooldown_duration: float = 0.4
 
 var hp: int
 var _player: Node3D
@@ -34,6 +34,24 @@ func _ready() -> void:
 	_build_visuals()
 	if is_friendly:
 		_apply_friendly_visuals()
+
+
+func apply_act_tint(tint: Color) -> void:
+	if tint == Color(1, 1, 1):
+		return
+	if _body_mat != null:
+		_body_mat.albedo_color = _body_mat.albedo_color * tint
+		if _body_mat.emission_enabled:
+			_body_mat.emission = _body_mat.emission * tint
+
+
+func set_elite(value: bool) -> void:
+	if not value:
+		return
+	if _body_mat != null:
+		_body_mat.albedo_color = Color(1.0, 0.55, 0.15)
+		_body_mat.emission = Color(1.0, 0.45, 0.10)
+		_body_mat.emission_energy_multiplier = 2.0
 
 
 func set_friendly(value: bool) -> void:
@@ -59,6 +77,18 @@ func _apply_friendly_visuals() -> void:
 
 func apply_slow(delta_count: int) -> void:
 	_slow_count = max(0, _slow_count + delta_count)
+
+
+func apply_banner_buff(speed_mult: float, damage_mult: float, fire_rate_mult: float) -> void:
+	speed = speed * speed_mult
+	contact_damage = int(round(contact_damage * damage_mult))
+	attack_cooldown_duration = attack_cooldown_duration / fire_rate_mult
+
+
+func clear_banner_buff(speed_mult: float, damage_mult: float, fire_rate_mult: float) -> void:
+	speed = speed / speed_mult
+	contact_damage = int(round(contact_damage / damage_mult))
+	attack_cooldown_duration = attack_cooldown_duration * fire_rate_mult
 
 
 func is_dead() -> bool:

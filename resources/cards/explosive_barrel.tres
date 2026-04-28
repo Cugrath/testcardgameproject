@@ -10,3 +10,4 @@ description = "Drops a barrel that detonates when shot, dealing 50 damage in a 6
 cost = 2
 effect_type = 5
 effect_amount = 1
+upgraded_path = "res://resources/cards/explosive_barrel_plus.tres"

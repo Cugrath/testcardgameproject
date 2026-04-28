@@ -11,6 +11,7 @@ var _rifle_label: Label
 var _rifle_bar: ProgressBar
 var _shotgun_label: Label
 var _shotgun_bar: ProgressBar
+var _gold_label: Label
 
 
 func _ready() -> void:
@@ -19,6 +20,8 @@ func _ready() -> void:
 	_build()
 	if not GameState.player_stats_changed.is_connected(_refresh):
 		GameState.player_stats_changed.connect(_refresh)
+	if not GameState.gold_changed.is_connected(_refresh):
+		GameState.gold_changed.connect(_refresh)
 	_refresh()
 
 
@@ -26,6 +29,12 @@ func _build() -> void:
 	add_child(_make_hp_section())
 	add_child(_make_ammo_section("Rifle", RIFLE_FILL_COLOR, true))
 	add_child(_make_ammo_section("Shotgun", SHOTGUN_FILL_COLOR, false))
+	_gold_label = Label.new()
+	_gold_label.add_theme_font_size_override("font_size", 16)
+	_gold_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.30))
+	_gold_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	_gold_label.add_theme_constant_override("outline_size", 4)
+	add_child(_gold_label)
 
 
 func _make_hp_section() -> HBoxContainer:
@@ -95,3 +104,5 @@ func _refresh() -> void:
 	if _shotgun_bar != null:
 		_shotgun_bar.max_value = max(GameState.player_max_shotgun_ammo, 1)
 		_shotgun_bar.value = GameState.player_shotgun_ammo
+	if _gold_label != null:
+		_gold_label.text = "Gold %d" % GameState.gold
