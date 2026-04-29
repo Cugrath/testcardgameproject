@@ -19,6 +19,9 @@ enum EffectType {
 	BANNER,
 	SCARAB,
 	TESLA_RIFLE,
+	FLAME_TURRET,
+	FLAMETHROWER,
+	ENERGY_BOOST,
 }
 
 enum Rarity { NORMAL, UNCOMMON, RARE, ULTRA_RARE }
@@ -58,6 +61,9 @@ func effect_label() -> String:
 		EffectType.BANNER: return "Banner"
 		EffectType.SCARAB: return "Scrb"
 		EffectType.TESLA_RIFLE: return "TRifle"
+		EffectType.FLAME_TURRET: return "FlmT"
+		EffectType.FLAMETHROWER: return "Flame"
+		EffectType.ENERGY_BOOST: return "Energy"
 	return "?"
 
 
@@ -71,6 +77,7 @@ func aoe_radius() -> float:
 		EffectType.TESLA_COIL: return 12.0
 		EffectType.BLACK_HOLE: return 6.0
 		EffectType.BANNER: return 8.0
+		EffectType.FLAME_TURRET: return 5.0
 	return 0.0
 
 
@@ -83,4 +90,5 @@ func aoe_color() -> Color:
 		EffectType.TESLA_COIL: return Color(0.45, 0.85, 1.00, 0.25)
 		EffectType.BLACK_HOLE: return Color(0.55, 0.30, 0.95, 0.30)
 		EffectType.BANNER: return Color(1.00, 0.85, 0.30, 0.25)
+		EffectType.FLAME_TURRET: return Color(1.00, 0.45, 0.10, 0.30)
 	return Color(0, 0, 0, 0)

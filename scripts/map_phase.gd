@@ -24,7 +24,6 @@ const COLOR_LINE_REACHABLE := Color(1.0, 0.95, 0.5, 0.9)
 
 var _map_canvas: Control
 var _node_buttons: Dictionary = {}  # Vector2i -> Button
-var _gold_label: Label
 var _passives_label: Label
 var _hover_tooltip: Label
 
@@ -35,8 +34,6 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_build_ui()
 	_build_map()
-	if not GameState.gold_changed.is_connected(_refresh_gold):
-		GameState.gold_changed.connect(_refresh_gold)
 
 
 func _full_rect(c: Control) -> void:
@@ -73,14 +70,6 @@ func _build_ui() -> void:
 	hud.set_script(PLAYER_STATS_HUD_SCRIPT)
 	top_bar.add_child(hud)
 
-	_gold_label = Label.new()
-	_gold_label.add_theme_font_size_override("font_size", 18)
-	_gold_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.30))
-	_gold_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	_gold_label.add_theme_constant_override("outline_size", 4)
-	top_bar.add_child(_gold_label)
-	_refresh_gold()
-
 	_passives_label = Label.new()
 	_passives_label.add_theme_font_size_override("font_size", 14)
 	_passives_label.add_theme_color_override("font_color", Color(0.85, 0.55, 1.0))
@@ -92,6 +81,17 @@ func _build_ui() -> void:
 	view_deck_btn.custom_minimum_size = Vector2(140, 36)
 	view_deck_btn.pressed.connect(_open_deck_viewer)
 	top_bar.add_child(view_deck_btn)
+
+	# Dev: toggle free travel — every node becomes clickable regardless of the
+	# normal "must be a neighbor" rule.
+	var dev_btn := Button.new()
+	dev_btn.toggle_mode = true
+	dev_btn.button_pressed = GameState.dev_free_travel
+	dev_btn.text = "Dev: Free Travel"
+	dev_btn.custom_minimum_size = Vector2(160, 36)
+	dev_btn.add_theme_color_override("font_color", Color(1.0, 0.55, 0.85))
+	dev_btn.toggled.connect(_on_dev_free_travel_toggled)
+	top_bar.add_child(dev_btn)
 
 	var act_label := Label.new()
 	act_label.text = "Act %d / %d" % [GameState.current_act, GameState.MAX_ACTS]
@@ -115,11 +115,6 @@ func _build_ui() -> void:
 	legend.offset_bottom = -8.0
 	legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(legend)
-
-
-func _refresh_gold() -> void:
-	if _gold_label != null:
-		_gold_label.text = "Gold: %d" % GameState.gold
 
 
 func _refresh_passives_label() -> void:
@@ -230,12 +225,14 @@ func _style_node_button(btn: Button, pos: Vector2i) -> void:
 	var press := sb.duplicate() as StyleBoxFlat
 	press.bg_color = bg_color.darkened(0.10)
 	btn.add_theme_stylebox_override("pressed", press)
+	var dis := sb.duplicate() as StyleBoxFlat
+	btn.add_theme_stylebox_override("disabled", dis)
 	btn.text = _glyph_for_type(t)
 	btn.add_theme_font_size_override("font_size", 24)
 	btn.add_theme_color_override("font_color", letter_color)
-	btn.add_theme_color_override("font_color_hover", letter_color.lightened(0.15))
-	btn.add_theme_color_override("font_color_pressed", letter_color.darkened(0.10))
-	btn.add_theme_color_override("font_color_disabled", letter_color)
+	btn.add_theme_color_override("font_hover_color", letter_color.lightened(0.15))
+	btn.add_theme_color_override("font_pressed_color", letter_color.darkened(0.10))
+	btn.add_theme_color_override("font_disabled_color", letter_color)
 	btn.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	btn.add_theme_constant_override("outline_size", 6)
 	btn.disabled = not reachable
@@ -266,6 +263,8 @@ func _glyph_for_type(t: int) -> String:
 
 
 func _is_reachable(pos: Vector2i) -> bool:
+	if GameState.dev_free_travel:
+		return true
 	# Floor 0: anything is reachable when current_node is unset.
 	if GameState.current_node.x < 0:
 		return pos.y == 0
@@ -326,6 +325,18 @@ func _on_node_mouse_entered(pos: Vector2i) -> void:
 func _on_node_mouse_exited() -> void:
 	if _hover_tooltip != null and is_instance_valid(_hover_tooltip):
 		_hover_tooltip.visible = false
+
+
+func _on_dev_free_travel_toggled(pressed: bool) -> void:
+	GameState.dev_free_travel = pressed
+	# Re-style every node button so previously-locked nodes light up + unlock
+	# (or revert when toggled off).
+	for pos in _node_buttons.keys():
+		var btn: Button = _node_buttons[pos]
+		if btn != null and is_instance_valid(btn):
+			_style_node_button(btn, pos)
+	if _map_canvas != null:
+		_map_canvas.queue_redraw()
 
 
 func _open_deck_viewer() -> void:

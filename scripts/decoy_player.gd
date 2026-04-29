@@ -60,7 +60,7 @@ func _build_visuals() -> void:
 	add_child(aggro_mesh)
 
 
-func take_damage(amount: int) -> void:
+func take_damage(amount: int, _attacker: Node = null) -> void:
 	if _dead:
 		return
 	hp = max(hp - amount, 0)

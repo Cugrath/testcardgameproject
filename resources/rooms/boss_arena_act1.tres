@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="RoomShape" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/room_shape.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"boss_arena_act1"
+display_name = "Drone Arena"
+layout = "....000000000....
+..0000000000000..
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+.000000000000000.
+..0000000000000..
+....000000000...."
+player_spawn_cell = Vector2i(8, 14)
+enemy_spawn_cell = Vector2i(8, 8)
+enemy_spawn_candidates = Array[Vector2i]([Vector2i(8, 8)])

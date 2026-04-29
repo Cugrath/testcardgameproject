@@ -4,9 +4,9 @@
 
 [resource]
 script = ExtResource("1")
-id = &"surge"
-display_name = "Surge"
-description = "+1 Max Energy each card phase."
+id = &"fire_damage"
+display_name = "Fire Damage Up"
+description = "Increases fire damage by 20 percent."
 rarity = 2
-effect_type = 8
-effect_amount = 1.0
+effect_type = 12
+effect_amount = 1.2

@@ -8,6 +8,7 @@ signal room_changed(room: RoomShape)
 signal player_stats_changed
 signal map_changed
 signal gold_changed
+signal selected_wave_changed(wave_index: int)
 
 enum Phase { INTRO, MAP, CARD, FIGHT, REWARD, UPGRADE, PASSIVE, REST, SHOP, GAME_OVER }
 
@@ -39,6 +40,8 @@ const REWARD_CARD_PATHS: Array[String] = [
 	"res://resources/cards/banner.tres",
 	"res://resources/cards/scarab.tres",
 	"res://resources/cards/tesla_rifle.tres",
+	"res://resources/cards/flame_turret.tres",
+	"res://resources/cards/flamethrower.tres",
 ]
 const REWARD_OPTION_COUNT: int = 3
 const RARITY_WEIGHTS: Array[float] = [10.0, 5.0, 2.0, 1.0]
@@ -50,7 +53,8 @@ const PASSIVE_PATHS: Array[String] = [
 	"res://resources/passives/light_feet.tres",
 	"res://resources/passives/deeper_pockets.tres",
 	"res://resources/passives/sleight_of_hand.tres",
-	"res://resources/passives/surge.tres",
+	"res://resources/passives/electric_damage.tres",
+	"res://resources/passives/fire_damage.tres",
 	"res://resources/passives/fast_draw.tres",
 	"res://resources/passives/battle_trance.tres",
 ]
@@ -119,6 +123,19 @@ var tesla_rifle_active: bool = false
 var tesla_rifle_damage: int = 8
 var tesla_rifle_ammo_per_n_ticks: int = 5  # 1 ammo per N tick fires
 
+# Flamethrower: per-fight flag that swaps the SHOTGUN button (RMB) for a cone
+# spray. Range/damage/ammo cost are tuned in fight_phase when the card spawns.
+var flamethrower_active: bool = false
+var flamethrower_damage: int = 5
+var flamethrower_range: float = 8.0
+var flamethrower_cone_deg: float = 25.0
+var flamethrower_ammo_per_n_ticks: int = 8
+
+# Damage-up multipliers from passives. Default 1.0 (no boost). Stack
+# multiplicatively when the same passive is acquired more than once.
+var electric_damage_mult: float = 1.0
+var fire_damage_mult: float = 1.0
+
 # Passive-driven stat overlays. Most passives bump player_* fields directly at
 # acquisition; these are the ones the rest of the codebase has to read fresh.
 var hand_size_bonus: int = 0
@@ -132,7 +149,21 @@ var start_full_heal: bool = false
 var draw_pile: Array[CardData] = []
 var hand: Array[CardData] = []
 var discard_pile: Array[CardData] = []
+# Each entry stores its target wave_index so the fight phase can spawn mods
+# wave-by-wave instead of all at once. Cards from earlier waves persist in the
+# world (their nodes were already spawned in those earlier waves).
 var queued_modifiers: Array[Dictionary] = []
+# Stack of plays this card phase. Used by the Undo button to roll back the
+# most recent card play (refunds energy, pulls the modifier out of the queue,
+# pops the card off discard, and reinserts it into hand at its original index).
+var play_history: Array[Dictionary] = []
+# Which wave the player is currently editing in the card phase. New plays
+# target this wave; the grid preview shows mods through this wave + this wave's
+# enemy spawn cells.
+var selected_wave_index: int = 0
+# Dev toggle from the map screen — when true, the reachability check in
+# enter_map_node is bypassed and every node on the map is clickable.
+var dev_free_travel: bool = false
 var current_room: RoomShape
 var current_enemy_spawns: Array[Vector2i] = []
 var current_bat_spawns: Array[Vector2i] = []
@@ -147,18 +178,21 @@ var player_max_rifle_ammo: int = 60
 var player_shotgun_ammo: int = 8
 var player_max_shotgun_ammo: int = 16
 
-const MIN_TURRETS: int = 1
-const MAX_TURRETS: int = 3
-const MIN_BAT_CLUSTERS: int = 1
-const MAX_BAT_CLUSTERS: int = 2
-const MIN_BATS_PER_CLUSTER: int = 1
-const MAX_BATS_PER_CLUSTER: int = 3
-const MIN_CRAWLER_CLUSTERS: int = 1
-const MAX_CRAWLER_CLUSTERS: int = 2
-const MIN_CRAWLERS_PER_CLUSTER: int = 1
-const MAX_CRAWLERS_PER_CLUSTER: int = 2
-const MIN_WAVES: int = 1
-const MAX_WAVES: int = 3
+# Spawn budgets are lerped from EARLY (act 1, floor 0) to LATE (act 3, top
+# floor) as the run progresses. First fight should feel light; act 3 should
+# feel packed. Each pair is (min, max) for randi_range.
+const WAVES_EARLY := Vector2i(2, 3)
+const WAVES_LATE := Vector2i(2, 3)
+const TURRETS_EARLY := Vector2i(1, 1)
+const TURRETS_LATE := Vector2i(2, 4)
+const BAT_CLUSTERS_EARLY := Vector2i(1, 1)
+const BAT_CLUSTERS_LATE := Vector2i(1, 3)
+const BATS_PER_CLUSTER_EARLY := Vector2i(1, 2)
+const BATS_PER_CLUSTER_LATE := Vector2i(2, 4)
+const CRAWLER_CLUSTERS_EARLY := Vector2i(1, 1)
+const CRAWLER_CLUSTERS_LATE := Vector2i(1, 3)
+const CRAWLERS_PER_CLUSTER_EARLY := Vector2i(1, 2)
+const CRAWLERS_PER_CLUSTER_LATE := Vector2i(2, 3)
 
 var _room_pool: Array[RoomShape] = []
 
@@ -179,15 +213,22 @@ func start_intro_phase() -> void:
 func begin_run() -> void:
 	run_active = true
 	run_complete = false
-	gold = 0
+	# Card-play economy starts at $100. Gold is the only currency now — buying
+	# in shops, paying card-play costs, and reward bonuses all flow through it.
+	gold = 100
 	passives_owned.clear()
 	queued_modifiers.clear()
+	play_history.clear()
 	hand.clear()
 	draw_pile.clear()
 	discard_pile.clear()
 	is_elite_fight = false
 	is_boss_fight = false
 	grenade_launcher_active = false
+	tesla_rifle_active = false
+	flamethrower_active = false
+	electric_damage_mult = 1.0
+	fire_damage_mult = 1.0
 	pending_node_type = -1
 	current_node = Vector2i(-1, -1)
 	current_act = 1
@@ -272,13 +313,15 @@ func enter_map_node(pos: Vector2i) -> void:
 	if not current_map.nodes.has(pos):
 		return
 	# Validate reachability from current position. First-floor (y=0) is always
-	# reachable; otherwise must be in neighbors of current_node.
-	if current_node.x >= 0:
-		if not (current_map.neighbors(current_node) as Array).has(pos):
-			return
-	else:
-		if pos.y != 0:
-			return
+	# reachable; otherwise must be in neighbors of current_node. The dev
+	# free-travel toggle short-circuits this so any node is selectable.
+	if not dev_free_travel:
+		if current_node.x >= 0:
+			if not (current_map.neighbors(current_node) as Array).has(pos):
+				return
+		else:
+			if pos.y != 0:
+				return
 	current_node = pos
 	pending_node_type = current_map.type_at(pos)
 	is_elite_fight = false
@@ -339,14 +382,18 @@ func start_game_over_phase(victory: bool) -> void:
 
 
 func _load_starting_deck() -> void:
+	# Cards no longer cycle through draw/discard — they live in hand for the
+	# whole run and just stay there each time they're played. So we populate
+	# hand directly at run start.
+	hand.clear()
 	draw_pile.clear()
 	for p in STARTING_DECK_PATHS:
 		var res := load(p)
 		if res is CardData:
-			draw_pile.append(res)
+			hand.append(res)
 		else:
 			push_warning("Missing or invalid card resource: %s" % p)
-	draw_pile.shuffle()
+	hand.shuffle()
 
 
 func _load_room_pool() -> void:
@@ -360,9 +407,43 @@ func _load_room_pool() -> void:
 
 
 func _pick_random_room() -> RoomShape:
+	# Bosses spawn in act-specific arenas with predictable, open geometry. Right
+	# now act 1 has a custom round room; later acts fall back to the regular
+	# pool until they get their own.
+	if is_boss_fight:
+		var path := _boss_room_path_for_act(current_act)
+		if path != "":
+			var room := load(path)
+			if room is RoomShape:
+				return room
 	if _room_pool.is_empty():
 		return null
 	return _room_pool[randi() % _room_pool.size()]
+
+
+func _boss_room_path_for_act(act: int) -> String:
+	if act == 1:
+		return "res://resources/rooms/boss_arena_act1.tres"
+	return ""
+
+
+func _difficulty_progress() -> float:
+	# 0.0 at the very first room, 1.0 at the act-3 boss. Used to lerp every
+	# spawn-budget range from EARLY → LATE so the run feels light at the start
+	# and packed near the end.
+	var floor_idx: float = max(float(current_node.y), 0.0)
+	var floors: float = 1.0
+	if current_map != null:
+		floors = float(maxi(current_map.floors, 1))
+	var act_progress: float = (current_act - 1) + (floor_idx / floors)
+	return clampf(act_progress / float(MAX_ACTS), 0.0, 1.0)
+
+
+func _scaled_count(early: Vector2i, late: Vector2i) -> int:
+	var p: float = _difficulty_progress()
+	var lo: int = int(round(lerpf(float(early.x), float(late.x), p)))
+	var hi: int = int(round(lerpf(float(early.y), float(late.y), p)))
+	return randi_range(lo, hi)
 
 
 func _roll_spawns(room: RoomShape) -> void:
@@ -372,7 +453,13 @@ func _roll_spawns(room: RoomShape) -> void:
 	current_waves.clear()
 	if room == null:
 		return
-	var wave_count: int = randi_range(MIN_WAVES, MAX_WAVES)
+	# Boss fights spawn one custom enemy and skip the regular wave roll. Push a
+	# single empty wave so fight_phase's wave count math + win check still work;
+	# fight_phase replaces the spawn for boss-flagged fights.
+	if is_boss_fight:
+		current_waves.append({"turret_cells": [], "bat_cells": [], "crawler_cells": []})
+		return
+	var wave_count: int = _scaled_count(WAVES_EARLY, WAVES_LATE)
 	var used: Dictionary = {}
 	for i in wave_count:
 		var wave: Dictionary = _roll_wave(room, used)
@@ -385,9 +472,9 @@ func _roll_spawns(room: RoomShape) -> void:
 		current_waves.append(wave)
 	if not current_waves.is_empty():
 		var first: Dictionary = current_waves[0]
-		current_enemy_spawns = (first.get("turret_cells", []) as Array[Vector2i]).duplicate()
-		current_bat_spawns = (first.get("bat_cells", []) as Array[Vector2i]).duplicate()
-		current_crawler_spawns = (first.get("crawler_cells", []) as Array[Vector2i]).duplicate()
+		current_enemy_spawns.assign(first.get("turret_cells", []))
+		current_bat_spawns.assign(first.get("bat_cells", []))
+		current_crawler_spawns.assign(first.get("crawler_cells", []))
 
 
 func _roll_wave(room: RoomShape, used: Dictionary) -> Dictionary:
@@ -409,11 +496,8 @@ func _roll_wave(room: RoomShape, used: Dictionary) -> Dictionary:
 	var has_bats: bool = (subset & 2) != 0
 	var has_crawlers: bool = (subset & 4) != 0
 	if has_turrets:
-		var tp := pool.duplicate()
-		tp.shuffle()
-		var count: int = mini(randi_range(MIN_TURRETS, MAX_TURRETS), tp.size())
-		for i in count:
-			turret_cells.append(tp[i])
+		var count: int = mini(_scaled_count(TURRETS_EARLY, TURRETS_LATE), pool.size())
+		turret_cells = _pick_highground_turret_cells(pool, room, count)
 	if has_bats:
 		var bp: Array[Vector2i] = []
 		for c in pool:
@@ -422,10 +506,10 @@ func _roll_wave(room: RoomShape, used: Dictionary) -> Dictionary:
 		if bp.is_empty():
 			bp = pool.duplicate()
 		bp.shuffle()
-		var cluster_count: int = mini(randi_range(MIN_BAT_CLUSTERS, MAX_BAT_CLUSTERS), bp.size())
+		var cluster_count: int = mini(_scaled_count(BAT_CLUSTERS_EARLY, BAT_CLUSTERS_LATE), bp.size())
 		for i in cluster_count:
 			var cluster_cell: Vector2i = bp[i]
-			var bats_in_cluster: int = randi_range(MIN_BATS_PER_CLUSTER, MAX_BATS_PER_CLUSTER)
+			var bats_in_cluster: int = _scaled_count(BATS_PER_CLUSTER_EARLY, BATS_PER_CLUSTER_LATE)
 			for j in bats_in_cluster:
 				bat_cells.append(cluster_cell)
 	if has_crawlers:
@@ -436,32 +520,83 @@ func _roll_wave(room: RoomShape, used: Dictionary) -> Dictionary:
 		if cp.is_empty():
 			cp = pool.duplicate()
 		cp.shuffle()
-		var cl_count: int = mini(randi_range(MIN_CRAWLER_CLUSTERS, MAX_CRAWLER_CLUSTERS), cp.size())
+		var cl_count: int = mini(_scaled_count(CRAWLER_CLUSTERS_EARLY, CRAWLER_CLUSTERS_LATE), cp.size())
 		for i in cl_count:
 			var cluster_cell: Vector2i = cp[i]
-			var crawlers_in_cluster: int = randi_range(MIN_CRAWLERS_PER_CLUSTER, MAX_CRAWLERS_PER_CLUSTER)
+			var crawlers_in_cluster: int = _scaled_count(CRAWLERS_PER_CLUSTER_EARLY, CRAWLERS_PER_CLUSTER_LATE)
 			for j in crawlers_in_cluster:
 				crawler_cells.append(cluster_cell)
 	return {"turret_cells": turret_cells, "bat_cells": bat_cells, "crawler_cells": crawler_cells}
 
 
+# Greedy turret placement: prefer high-elevation cells, then break ties with
+# spread (avoid placing two turrets within Chebyshev distance 1 of each other).
+# If high-ground options run out, fall back to the next tier; if every remaining
+# cell is adjacent to an already-picked one, allow the cluster.
+func _pick_highground_turret_cells(pool: Array[Vector2i], room: RoomShape, count: int) -> Array[Vector2i]:
+	var picked: Array[Vector2i] = []
+	if count <= 0 or pool.is_empty() or room == null:
+		return picked
+	var sorted: Array[Vector2i] = pool.duplicate()
+	sorted.shuffle()  # randomize within ties before sorting
+	sorted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return room.cell_height(a) > room.cell_height(b))
+	while picked.size() < count and not sorted.is_empty():
+		var chosen_idx: int = -1
+		for i in sorted.size():
+			var c: Vector2i = sorted[i]
+			var clusters: bool = false
+			for p in picked:
+				if absi(c.x - p.x) <= 1 and absi(c.y - p.y) <= 1:
+					clusters = true
+					break
+			if not clusters:
+				chosen_idx = i
+				break
+		# Every remaining cell is adjacent to an existing pick — allow cluster
+		# by taking the highest remaining (front of list).
+		if chosen_idx < 0:
+			chosen_idx = 0
+		picked.append(sorted[chosen_idx])
+		sorted.remove_at(chosen_idx)
+	return picked
+
+
 func start_card_phase() -> void:
 	current_phase = Phase.CARD
+	# Energy is vestigial — kept so legacy passive code that bumps max_energy
+	# doesn't blow up — but card-play cost is paid in gold now.
 	energy = max_energy
 	queued_modifiers.clear()
+	play_history.clear()
+	selected_wave_index = 0
 	current_room = _pick_random_room()
 	_roll_spawns(current_room)
-	_discard_hand()
-	draw_cards(HAND_SIZE + hand_size_bonus)
+	# No more _discard_hand / draw_cards — cards stay in hand across phases.
 	room_changed.emit(current_room)
 	energy_changed.emit()
+	# Refresh the money HUD via gold_changed (card UI listens for this).
+	gold_changed.emit()
+	hand_changed.emit()
 	queue_changed.emit()
 	phase_changed.emit(current_phase)
 
 
 func start_fight_phase() -> void:
 	current_phase = Phase.FIGHT
-	_discard_hand()
+	# Restore wave-0 spawn previews so any code reading current_*_spawns during
+	# the fight (player facing, etc.) sees the actual first-wave layout, not
+	# whichever wave the player happened to have selected in card phase.
+	selected_wave_index = 0
+	if not current_waves.is_empty():
+		var wave: Dictionary = current_waves[0]
+		# .assign() copies elements while preserving the destination's typed
+		# array — handles the case where the dict stored an untyped [] (boss
+		# fights push empty arrays without type info).
+		current_enemy_spawns.assign(wave.get("turret_cells", []))
+		current_bat_spawns.assign(wave.get("bat_cells", []))
+		current_crawler_spawns.assign(wave.get("crawler_cells", []))
+	# Hand persists across phases now — cards live there for the whole run.
 	phase_changed.emit(current_phase)
 
 
@@ -488,9 +623,11 @@ func complete_reward_phase() -> void:
 
 func roll_reward_options(count: int) -> Array[CardData]:
 	var pool: Array[CardData] = []
+	# Boss reward: filter to rare-or-better so every option is at least Rare.
+	var min_rarity: int = CardData.Rarity.RARE if is_boss_fight else 0
 	for p in REWARD_CARD_PATHS:
 		var res := load(p)
-		if res is CardData:
+		if res is CardData and res.rarity >= min_rarity:
 			pool.append(res)
 	var result: Array[CardData] = []
 	var available: Array[CardData] = pool.duplicate()
@@ -529,8 +666,9 @@ func _rarity_weight(rarity: int) -> float:
 func add_card(card: CardData) -> void:
 	if card == null:
 		return
-	draw_pile.append(card)
-	draw_pile.shuffle()
+	# Reward cards land directly in hand (no draw/discard cycle anymore).
+	hand.append(card)
+	hand_changed.emit()
 
 
 func add_card_to_hand(card: CardData) -> void:
@@ -591,8 +729,25 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 	if idx < 0 or idx >= hand.size():
 		return false
 	var card: CardData = hand[idx]
-	if card.cost > energy:
+	# Cards now cost dollars (paid from gold) and stay in hand on play.
+	if card.cost > gold:
 		return false
+
+	# Energy-boost cards (kept under the same enum) now grant gold instead.
+	# effect_amount is the dollar amount gained. Net change = effect_amount - cost.
+	if card.effect_type == CardData.EffectType.ENERGY_BOOST:
+		gold = gold - card.cost + int(card.effect_amount)
+		play_history.append({
+			"card": card,
+			"hand_index": idx,
+			"gold_refund": card.cost - int(card.effect_amount),
+			"queue_pop": false,
+			"wave_index": selected_wave_index,
+		})
+		gold_changed.emit()
+		# hand_changed for the playable-state recompute on every card view.
+		hand_changed.emit()
+		return true
 
 	var cells: Array[Vector2i] = []
 	if card.shape_mode == CardData.ShapeMode.LINE and card.cell_count > 1:
@@ -602,11 +757,11 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 		for c in cells:
 			if not _is_cell_playable(c):
 				return false
-		energy -= card.cost
+		gold -= card.cost
 	else:
 		if not _is_cell_playable(anchor):
 			return false
-		energy -= card.cost
+		gold -= card.cost
 		cells.append(anchor)
 		# Avoid intra-card duplicates only; cross-card stacking is allowed.
 		var local_used: Dictionary = {anchor: true}
@@ -624,10 +779,69 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 		"direction": direction,
 		"shape_mode": int(card.shape_mode),
 		"is_upgraded": card.is_upgraded,
+		"wave_index": selected_wave_index,
 	})
-	hand.remove_at(idx)
-	discard_pile.append(card)
-	energy_changed.emit()
+	# Card stays in hand — no remove, no discard.
+	play_history.append({
+		"card": card,
+		"hand_index": idx,
+		"gold_refund": card.cost,
+		"queue_pop": true,
+		"wave_index": selected_wave_index,
+	})
+	gold_changed.emit()
+	queue_changed.emit()
+	hand_changed.emit()
+	return true
+
+
+func select_wave(idx: int) -> void:
+	if idx < 0 or idx >= current_waves.size():
+		return
+	if idx == selected_wave_index:
+		return
+	selected_wave_index = idx
+	# Update spawn-cell previews to mirror the now-active wave so the grid
+	# shows the right enemy markers when the player tabs around. .assign()
+	# preserves the destination's typed-array signature.
+	var wave: Dictionary = current_waves[idx]
+	current_enemy_spawns.assign(wave.get("turret_cells", []))
+	current_bat_spawns.assign(wave.get("bat_cells", []))
+	current_crawler_spawns.assign(wave.get("crawler_cells", []))
+	selected_wave_changed.emit(idx)
+
+
+# Returns the modifiers visible in `wave_idx`'s preview: wave_idx + everything
+# placed in earlier waves (which persist in the world).
+func modifiers_through_wave(wave_idx: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for mod in queued_modifiers:
+		if int(mod.get("wave_index", 0)) <= wave_idx:
+			result.append(mod)
+	return result
+
+
+# Returns only modifiers placed for `wave_idx` (used by fight_phase to spawn
+# wave-by-wave).
+func modifiers_for_wave(wave_idx: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for mod in queued_modifiers:
+		if int(mod.get("wave_index", 0)) == wave_idx:
+			result.append(mod)
+	return result
+
+
+func undo_last_card() -> bool:
+	if play_history.is_empty():
+		return false
+	var entry: Dictionary = play_history.pop_back()
+	var gold_refund: int = int(entry.get("gold_refund", 0))
+	var queue_pop: bool = bool(entry["queue_pop"])
+	if queue_pop and not queued_modifiers.is_empty():
+		queued_modifiers.pop_back()
+	# Card already lives in hand (plays don't move it anymore). Just refund gold.
+	gold += gold_refund
+	gold_changed.emit()
 	queue_changed.emit()
 	hand_changed.emit()
 	return true
@@ -763,6 +977,10 @@ func acquire_passive(p: PassiveData) -> void:
 			gold_per_kill_bonus += int(p.effect_amount)
 		PassiveData.PassiveType.START_FULL_HEAL:
 			start_full_heal = true
+		PassiveData.PassiveType.ELECTRIC_DAMAGE_MULT:
+			electric_damage_mult *= p.effect_amount
+		PassiveData.PassiveType.FIRE_DAMAGE_MULT:
+			fire_damage_mult *= p.effect_amount
 			# Battle-trance also bumps max_hp by the amount.
 			player_max_hp += int(p.effect_amount)
 			player_hp = player_max_hp

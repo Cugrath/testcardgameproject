@@ -110,8 +110,9 @@ func _zap(from: Vector3, target: Node3D) -> void:
 	get_parent().add_child(tracer)
 	tracer.setup(from, to, ZAP_COLOR, 0.10, 0.15, 5.0)
 	if target.has_method("take_damage"):
-		target.take_damage(zap_damage)
-		_spawn_dmg_number(target.global_position, zap_damage)
+		var dmg: int = int(round(zap_damage * GameState.electric_damage_mult))
+		target.take_damage(dmg)
+		_spawn_dmg_number(target.global_position, dmg)
 
 
 func _spawn_dmg_number(pos: Vector3, amount: int) -> void:

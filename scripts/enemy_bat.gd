@@ -24,6 +24,9 @@ var _slow_count: int = 0
 var _attack_cooldown: float = 0.0
 var _target_update_timer: float = 0.0
 const TARGET_UPDATE_INTERVAL: float = 0.15
+# Sticky aggro on the friendly that last hit us. Hostile bats lock on until
+# that ally dies, then revert to default targeting.
+var _aggro_target: Node3D = null
 
 
 func _ready() -> void:
@@ -93,6 +96,11 @@ func clear_banner_buff(speed_mult: float, damage_mult: float, fire_rate_mult: fl
 
 func is_dead() -> bool:
 	return _dead
+
+
+# Bat mesh is centered on its origin, so the aim point is just the body center.
+func aim_height() -> float:
+	return 0.0
 
 
 func _build_visuals() -> void:
@@ -186,7 +194,7 @@ func _physics_process(delta: float) -> void:
 func _select_target() -> Node3D:
 	if is_friendly:
 		return _find_closest_hostile()
-	# Hostile bat: prefer nearest decoy in range, else player.
+	# Hostile targeting priority: decoy in range > sticky ally aggro > player.
 	var closest_decoy: Node3D = null
 	var closest_dist: float = INF
 	for d in get_tree().get_nodes_in_group("decoy"):
@@ -198,6 +206,11 @@ func _select_target() -> Node3D:
 			closest_dist = dist
 	if closest_decoy != null:
 		return closest_decoy
+	if _aggro_target != null:
+		if not is_instance_valid(_aggro_target) or (_aggro_target.has_method("is_dead") and _aggro_target.is_dead()):
+			_aggro_target = null
+		else:
+			return _aggro_target
 	return _player
 
 
@@ -223,13 +236,16 @@ func _attack() -> void:
 		if _target.is_in_group("player"):
 			_target.take_damage(contact_damage, global_position)
 		else:
-			_target.take_damage(contact_damage)
+			# Pass self as attacker so the target's aggro system can lock on.
+			_target.take_damage(contact_damage, self)
 	_attack_cooldown = attack_cooldown_duration
 
 
-func take_damage(amount: int) -> void:
+func take_damage(amount: int, attacker: Node = null) -> void:
 	if _dead:
 		return
+	if not is_friendly and attacker != null and is_instance_valid(attacker) and attacker.is_in_group("friendly_enemy"):
+		_aggro_target = attacker
 	hp = max(hp - amount, 0)
 	_spawn_damage_number(amount)
 	if hp <= 0:

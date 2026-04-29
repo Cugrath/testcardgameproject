@@ -62,6 +62,8 @@ var _body_base_color: Color = Color(0.30, 0.12, 0.34)
 var _eye_base_color: Color = Color(0.30, 1.0, 1.0)
 var is_friendly: bool = false
 var _slow_count: int = 0
+# Sticky aggro on the friendly that last hit us.
+var _aggro_target: Node3D = null
 var _grabbed_target: Node = null
 var _grab_remaining: float = 0.0
 var _stuck_check_timer: float = 0.0
@@ -130,6 +132,11 @@ func set_friendly(value: bool) -> void:
 
 func is_dead() -> bool:
 	return _dead
+
+
+# Crawler body sits at +0.45m above the origin (feet level).
+func aim_height() -> float:
+	return 0.45
 
 
 func apply_slow(delta_count: int) -> void:
@@ -301,6 +308,13 @@ func _physics_process(delta: float) -> void:
 				_state = State.WALK
 
 	_check_stuck(delta)
+	# Apply slow_factor to horizontal velocity AFTER all branches have written
+	# to it (walk, drop_step, stuck recovery). Until now slow_count only scaled
+	# state timers + turn rate, leaving crawlers moving at full speed inside a
+	# time_slow_bubble.
+	if slow_factor < 1.0:
+		velocity.x *= slow_factor
+		velocity.z *= slow_factor
 	move_and_slide()
 	_try_step_up()
 
@@ -372,6 +386,10 @@ func _bite_target_eligible(t: Node) -> bool:
 		return true
 	if not is_friendly and t.is_in_group("decoy"):
 		return true
+	# Allow hostile crawlers to bite friendly_enemy units (lets aggro retarget
+	# actually result in damage instead of "stuck staring").
+	if not is_friendly and t.is_in_group("friendly_enemy"):
+		return true
 	if is_friendly and t.is_in_group("hostile_enemy"):
 		return true
 	return false
@@ -402,11 +420,11 @@ func _perform_bite() -> void:
 		bit_target = c
 		break
 	if bit_target != null:
-		# Apply damage. Player.take_damage takes a source_pos arg, others don't.
+		# Player takes a source_pos for knockback; others take attacker for aggro.
 		if bit_target.is_in_group("player"):
 			bit_target.take_damage(bite_damage, global_position)
 		else:
-			bit_target.take_damage(bite_damage)
+			bit_target.take_damage(bite_damage, self)
 		# Try to grab if it's a player and not already grabbed.
 		if bit_target.is_in_group("player") and bit_target.has_method("set_grabbed") and bit_target.has_method("is_grabbed"):
 			if not bit_target.is_grabbed():
@@ -431,7 +449,7 @@ func _release_grab() -> void:
 func _select_target() -> Node3D:
 	if is_friendly:
 		return _find_closest_hostile()
-	# Hostile: prefer nearest decoy in aggro range, else player.
+	# Hostile targeting priority: decoy in range > sticky ally aggro > player.
 	var closest_decoy: Node3D = null
 	var closest_dist: float = INF
 	for d in get_tree().get_nodes_in_group("decoy"):
@@ -443,6 +461,11 @@ func _select_target() -> Node3D:
 			closest_dist = dist
 	if closest_decoy != null:
 		return closest_decoy
+	if _aggro_target != null:
+		if not is_instance_valid(_aggro_target) or (_aggro_target.has_method("is_dead") and _aggro_target.is_dead()):
+			_aggro_target = null
+		else:
+			return _aggro_target
 	return _player
 
 
@@ -588,9 +611,11 @@ func _check_stuck(delta: float) -> void:
 					velocity.y = STUCK_HOP_VELOCITY
 
 
-func take_damage(amount: int) -> void:
+func take_damage(amount: int, attacker: Node = null) -> void:
 	if _dead:
 		return
+	if not is_friendly and attacker != null and is_instance_valid(attacker) and attacker.is_in_group("friendly_enemy"):
+		_aggro_target = attacker
 	hp = max(hp - amount, 0)
 	_spawn_damage_number(amount)
 	_hit_flash_timer = HIT_FLASH_TIME

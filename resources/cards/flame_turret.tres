@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"flame_turret"
+display_name = "Flame Turret"
+description = "Drops a turret that sprays a 5m cone of fire, hitting all enemies in front for 12 damage every 0.2s."
+cost = 90
+effect_type = 17
+effect_amount = 1
+rarity = 3
+upgraded_path = "res://resources/cards/flame_turret_plus.tres"

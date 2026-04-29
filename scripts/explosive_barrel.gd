@@ -56,7 +56,7 @@ func _build_visuals() -> void:
 	add_child(stripe)
 
 
-func take_damage(amount: int) -> void:
+func take_damage(amount: int, _attacker: Node = null) -> void:
 	if _exploded:
 		return
 	hp -= amount

@@ -102,8 +102,14 @@ func _populate() -> void:
 		col.add_child(view)
 		view.set_card(card, -1)
 		var btn := Button.new()
-		var upgradable: bool = not card.is_upgraded and not card.upgraded_path.is_empty()
-		btn.text = "Upgrade" if upgradable else "Already Upgraded"
+		var has_path: bool = not card.upgraded_path.is_empty()
+		var upgradable: bool = not card.is_upgraded and has_path
+		if upgradable:
+			btn.text = "Upgrade"
+		elif card.is_upgraded:
+			btn.text = "Already Upgraded"
+		else:
+			btn.text = "No Upgrade"
 		btn.disabled = not upgradable
 		btn.custom_minimum_size = Vector2(140, 32)
 		btn.pressed.connect(_on_upgrade.bind(card))

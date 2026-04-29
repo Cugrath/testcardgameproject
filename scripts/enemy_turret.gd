@@ -9,9 +9,9 @@ enum State { COOLDOWN, CHARGING }
 @export var max_hp: int = 50
 @export var fire_interval: float = 0.5
 @export var charge_time: float = 1.5
-@export var aim_speed: float = 1.2
+@export var aim_speed: float = 2.5
 @export var damage: int = 12
-@export var sight_range: float = 30.0
+@export var sight_range: float = 60.0
 
 const TRACER_SCRIPT := preload("res://scripts/tracer.gd")
 const DAMAGE_NUMBER_SCRIPT := preload("res://scripts/damage_number.gd")
@@ -32,6 +32,10 @@ const SHOT_BEAM_THICK: float = 0.25
 const SHOT_BEAM_LIFETIME: float = 0.25
 const SHOT_BEAM_ENERGY: float = 6.0
 const MUZZLE_HEIGHT: float = 1.4
+# Aim at chest/eye height of the target rather than its origin (which sits at
+# the feet for CharacterBody3D-based players + enemies). Without this offset
+# the turret pitches down and clips shots into the floor in front of the player.
+const TARGET_HEAD_OFFSET: float = 1.5
 
 var hp: int
 var _player: Node3D
@@ -50,14 +54,34 @@ var is_friendly: bool = false
 var _slow_count: int = 0
 var _target_update_timer: float = 0.0
 const TARGET_UPDATE_INTERVAL: float = 0.15
+# Sticky aggro: when a friendly_enemy hits this hostile, we lock on to that
+# attacker until it dies. Decoys still take priority above this so the player's
+# placement tools stay useful.
+var _aggro_target: Node3D = null
 var _warn_beam_distance: float = 0.0
 var _warn_beam_raycast_timer: float = 0.0
 const WARN_BEAM_RAYCAST_INTERVAL: float = 0.1
+# Aim pitch is tracked virtually so the body itself stays level (only yaws);
+# fire direction + warning beam apply the pitch via _aim_dir(). Without this
+# the whole turret visually tilts up and down which looked wrong.
+var _aim_pitch: float = 0.0
+# _aim_dir() is called several times per physics tick (fire, warn-beam,
+# raycast, LOS). Compute once at the top of _physics_process and reuse.
+var _cached_aim_dir: Vector3 = Vector3(0, 0, -1)
+# LOS check during charge — if blocked, abort the windup and reset to cooldown.
+const LOS_CHECK_INTERVAL: float = 0.1
+var _los_check_timer: float = 0.0
+# _has_los_to_target reuses these instead of allocating per call.
+var _los_query: PhysicsRayQueryParameters3D
+var _self_exclude: Array[RID] = []
 
 
 func _ready() -> void:
 	hp = max_hp
-	_state_timer = fire_interval
+	# Stagger initial cooldown so a roomful of turrets doesn't fire in unison.
+	# Range covers a full cycle (cooldown + charge) so any turret can be at any
+	# point in its loop on fight start.
+	_state_timer = randf_range(0.0, fire_interval + charge_time)
 	add_to_group("enemy")
 	add_to_group("friendly_enemy" if is_friendly else "hostile_enemy")
 	_body_mesh = get_node_or_null("BodyMesh") as MeshInstance3D
@@ -175,6 +199,12 @@ func is_dead() -> bool:
 	return _dead
 
 
+# Body-center height — fed to turret aim + projectile homing so shots track the
+# turret's middle, not 1.5m above its feet.
+func aim_height() -> float:
+	return 0.9
+
+
 func _physics_process(delta: float) -> void:
 	if _hit_flash_timer > 0.0:
 		_hit_flash_timer -= delta
@@ -195,14 +225,27 @@ func _physics_process(delta: float) -> void:
 	var dt: float = delta * slow_factor
 
 	_aim_at_target(dt)
+	# Refresh once per tick after aim has updated; consumers below read the cache.
+	var fwd_h: Vector3 = -global_transform.basis.z
+	var right: Vector3 = global_transform.basis.x
+	_cached_aim_dir = fwd_h.rotated(right, _aim_pitch).normalized()
 
 	_state_timer -= dt
+	if _los_check_timer > 0.0:
+		_los_check_timer -= delta
 	match _state:
 		State.COOLDOWN:
 			if _state_timer <= 0.0:
 				_begin_charge()
 		State.CHARGING:
 			_update_warning_beam()
+			# Throttled LOS recheck — if the player ducks behind cover or rounds
+			# a corner during the windup, abort and go back to cooldown.
+			if _los_check_timer <= 0.0:
+				_los_check_timer = LOS_CHECK_INTERVAL
+				if not _has_los_to_target():
+					_cancel_charge()
+					return
 			if _state_timer <= 0.0:
 				_fire_laser()
 
@@ -210,7 +253,7 @@ func _physics_process(delta: float) -> void:
 func _select_target() -> Node3D:
 	if is_friendly:
 		return _find_closest_hostile()
-	# Hostile turret: prefer nearest decoy in range, else player.
+	# Hostile targeting priority: decoy in range > sticky ally aggro > player.
 	var closest_decoy: Node3D = null
 	var closest_dist: float = INF
 	for d in get_tree().get_nodes_in_group("decoy"):
@@ -222,6 +265,11 @@ func _select_target() -> Node3D:
 			closest_dist = dist
 	if closest_decoy != null:
 		return closest_decoy
+	if _aggro_target != null:
+		if not is_instance_valid(_aggro_target) or (_aggro_target.has_method("is_dead") and _aggro_target.is_dead()):
+			_aggro_target = null
+		else:
+			return _aggro_target
 	return _player
 
 
@@ -244,7 +292,8 @@ func _aim_at_target(delta: float) -> void:
 	if _target == null:
 		return
 	var aim_origin: Vector3 = global_position + Vector3(0, MUZZLE_HEIGHT, 0)
-	var diff := _target.global_position - aim_origin
+	var target_pos: Vector3 = _target.global_position + Vector3(0, _target_aim_offset(_target), 0)
+	var diff := target_pos - aim_origin
 	var horiz_len := sqrt(diff.x * diff.x + diff.z * diff.z)
 	var step := aim_speed * delta
 
@@ -258,11 +307,10 @@ func _aim_at_target(delta: float) -> void:
 
 	var target_pitch := atan2(diff.y, max(horiz_len, 0.001))
 	target_pitch = clamp(target_pitch, -PI / 2.0 + 0.05, PI / 2.0 - 0.05)
-	var current_pitch := rotation.x
-	var delta_pitch := target_pitch - current_pitch
+	var delta_pitch := target_pitch - _aim_pitch
 	if absf(delta_pitch) > step:
 		delta_pitch = signf(delta_pitch) * step
-	rotation.x = current_pitch + delta_pitch
+	_aim_pitch += delta_pitch
 
 
 func _begin_charge() -> void:
@@ -299,7 +347,7 @@ func _update_warning_beam() -> void:
 		_warn_beam_distance = _measure_visual_distance()
 		_warn_beam_raycast_timer = WARN_BEAM_RAYCAST_INTERVAL
 	var from := _muzzle_pos()
-	var fwd_dir := -global_transform.basis.z
+	var fwd_dir := _aim_dir()
 	var hit_point := from + fwd_dir * _warn_beam_distance
 	var diff := hit_point - from
 	var dist := diff.length()
@@ -326,11 +374,11 @@ func _fire_laser() -> void:
 	# Now spawns a slow-able projectile instead of an instant hitscan. The
 	# projectile inherits the time-bubble slow channel via apply_slow on entry.
 	var from := _muzzle_pos()
-	var dir := -global_transform.basis.z
+	var dir := _aim_dir()
 	var proj = TURRET_PROJECTILE_SCRIPT.new()
 	proj.damage = damage
 	get_parent().add_child(proj)
-	proj.setup(from, dir, damage, self)
+	proj.setup(from, dir, damage, self, _target)
 	# Brief muzzle flash tracer (short, visual only) so the fire moment reads.
 	var flash_to: Vector3 = from + dir * 1.2
 	_spawn_shot_beam(from, flash_to)
@@ -339,9 +387,48 @@ func _fire_laser() -> void:
 	_state_timer = fire_interval
 
 
+func _target_aim_offset(t: Node) -> float:
+	# Each entity reports its own chest/center height via aim_height(). Fall back
+	# to TARGET_HEAD_OFFSET for anything that doesn't implement it.
+	if t != null and t.has_method("aim_height"):
+		return t.aim_height()
+	return TARGET_HEAD_OFFSET
+
+
+func _aim_dir() -> Vector3:
+	# Cached once per physics tick by _physics_process. _has_los_to_target also
+	# calls this on aim init before the first cache refresh, so as a fallback we
+	# just return the cached value (default -Z for fresh instances).
+	return _cached_aim_dir
+
+
+func _has_los_to_target() -> bool:
+	# Direct ray from muzzle to target's chest. Anything in between (wall,
+	# cover, platform, friendly turret body) blocks LOS and aborts the charge.
+	if _target == null or not is_instance_valid(_target):
+		return false
+	if _los_query == null:
+		_los_query = PhysicsRayQueryParameters3D.new()
+		_self_exclude.clear()
+		_self_exclude.append(get_rid())
+		_los_query.exclude = _self_exclude
+	_los_query.from = _muzzle_pos()
+	_los_query.to = _target.global_position + Vector3(0, _target_aim_offset(_target), 0)
+	var hit := get_world_3d().direct_space_state.intersect_ray(_los_query)
+	if not hit or not hit.has("collider"):
+		return true
+	return hit.collider == _target
+
+
+func _cancel_charge() -> void:
+	_clear_warning_beam()
+	_state = State.COOLDOWN
+	_state_timer = fire_interval
+
+
 func _raycast_aim(exclude_target: bool) -> Dictionary:
 	var from := _muzzle_pos()
-	var dir := -global_transform.basis.z
+	var dir := _aim_dir()
 	var endpoint := from + dir * sight_range
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsRayQueryParameters3D.create(from, endpoint)
@@ -385,9 +472,14 @@ func _clear_warning_beam() -> void:
 		_warning_mat = null
 
 
-func take_damage(amount: int) -> void:
+func take_damage(amount: int, attacker: Node = null) -> void:
 	if _dead:
 		return
+	# Sticky ally aggro — only flips when a friendly_enemy hits a hostile.
+	# Static structures (tesla coil, flame turret) aren't in friendly_enemy
+	# group, so they don't trigger the swap.
+	if not is_friendly and attacker != null and is_instance_valid(attacker) and attacker.is_in_group("friendly_enemy"):
+		_aggro_target = attacker
 	hp = max(hp - amount, 0)
 	hp_changed.emit(hp, max_hp)
 	_spawn_damage_number(amount)

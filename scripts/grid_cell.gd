@@ -100,10 +100,15 @@ func _build_styles() -> void:
 	_style_shape_invalid = _make_box(Color(0.50, 0.20, 0.22), Color(1.0, 0.45, 0.45))
 	_style_pit = _make_box(Color(0.08, 0.10, 0.18), Color(0.20, 0.30, 0.55))
 	_style_pit_drag = _make_box(Color(0.12, 0.18, 0.28), Color(0.30, 0.45, 0.85))
-	_style_slope = _make_box(Color(0.14, 0.22, 0.28), Color(0.30, 0.65, 0.85))
-	_style_slope_drag = _make_box(Color(0.18, 0.30, 0.36), Color(0.45, 0.85, 1.0))
-	_style_stair = _make_box(Color(0.26, 0.20, 0.12), Color(0.85, 0.60, 0.25))
-	_style_stair_drag = _make_box(Color(0.34, 0.26, 0.16), Color(1.0, 0.78, 0.35))
+	# Slopes and stairs share the idle grey palette so they don't fight visually
+	# with the other coloured cells; height-based brightness modulation in
+	# _refresh_modulate() naturally distinguishes ramps from flat ground. Stairs
+	# get a slightly brighter base than slopes so the two are still telleable
+	# apart at the same height.
+	_style_slope = _make_box(Color(0.22, 0.23, 0.28), Color(0.36, 0.38, 0.46))
+	_style_slope_drag = _make_box(Color(0.22, 0.36, 0.26), Color(0.46, 0.82, 0.56))
+	_style_stair = _make_box(Color(0.26, 0.27, 0.32), Color(0.42, 0.44, 0.52))
+	_style_stair_drag = _make_box(Color(0.26, 0.40, 0.30), Color(0.52, 0.90, 0.62))
 
 
 func _make_box(bg: Color, border: Color) -> StyleBoxFlat:

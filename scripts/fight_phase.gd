@@ -12,6 +12,9 @@ const TIME_SLOW_BUBBLE_SCRIPT := preload("res://scripts/time_slow_bubble.gd")
 const GRAPPLING_HOOK_ANCHOR_SCRIPT := preload("res://scripts/grappling_hook_anchor.gd")
 const DECOY_PLAYER_SCRIPT := preload("res://scripts/decoy_player.gd")
 const TESLA_COIL_SCRIPT := preload("res://scripts/tesla_coil.gd")
+const FLAME_TURRET_SCRIPT := preload("res://scripts/flame_turret.gd")
+const VICTORY_SEQUENCE_SCRIPT := preload("res://scripts/victory_sequence.gd")
+const BOSS_DRONE_SCRIPT := preload("res://scripts/boss_drone.gd")
 const HEAL_TURRET_SCRIPT := preload("res://scripts/heal_turret.gd")
 const BLACK_HOLE_SCRIPT := preload("res://scripts/black_hole.gd")
 const BANNER_SCRIPT := preload("res://scripts/banner.gd")
@@ -57,6 +60,10 @@ var _player: PlayerController
 var _turrets: Array[EnemyTurret] = []
 var _bats: Array = []
 var _crawlers: Array = []
+var _boss: Node3D  # set when is_boss_fight; tracked separately for win check
+# Cumulative stack offsets across all waves so a wave-2 cover stacks on top of
+# a wave-1 platform on the same cell.
+var _stack_offsets: Dictionary = {}
 var _bat_altitude: float = 6.0
 var _arena_half_x: float = 15.0
 var _arena_half_z: float = 15.0
@@ -73,7 +80,7 @@ func _ready() -> void:
 	_build_arena()
 	_build_extra_ui()
 	_spawn_player()
-	_spawn_modifiers()
+	_spawn_modifiers_for_wave(0)
 	_update_enemy_count_label()
 	status_label.text = "Kill all enemies. WASD move, Space jump, LMB rifle, RMB shotgun, V melee, Q grapple, Esc release mouse."
 	_current_wave_index = 0
@@ -176,6 +183,8 @@ func _has_alive_hostile() -> bool:
 	for c in _crawlers:
 		if is_instance_valid(c) and c.hp > 0:
 			return true
+	if _boss != null and is_instance_valid(_boss) and not _boss.is_dead():
+		return true
 	return false
 
 
@@ -193,15 +202,22 @@ func _advance_wave() -> void:
 			GameState.add_gold(base_gold)
 			GameState.grenade_launcher_active = false  # consumable: 1 fight only
 			GameState.tesla_rifle_active = false
+			GameState.flamethrower_active = false
 			GameState.save_player_stats(_player)
-			_show_battle_result("BATTLE WON", Color(1, 0.95, 0.4))
-			await get_tree().create_timer(1.5).timeout
+			# Full rapture on every win — slow-mo, light pillar, sparkles, ascent.
+			var seq := VICTORY_SEQUENCE_SCRIPT.new() as Node
+			add_child(seq)
+			await seq.run(_player, modifiers_root, _battle_result_label, true)
+			seq.queue_free()
 			GameState.end_fight_phase()
 			return
 		_current_wave_index = next_index
 		await get_tree().create_timer(1.0).timeout
 		if _ended:
 			return
+		# Spawn this wave's modifiers (cards the player tagged for wave N).
+		# Earlier waves' mods stay in the world from when they were spawned.
+		_spawn_modifiers_for_wave(next_index)
 		_spawn_wave(next_index)
 		if _has_alive_hostile():
 			return
@@ -577,6 +593,11 @@ func _spawn_wave(index: int) -> void:
 	_turrets.clear()
 	_bats.clear()
 	_crawlers.clear()
+	# Boss fights replace the entire spawn with a single custom enemy. Wave 0
+	# is the only wave for boss fights (game_state pushes one empty wave).
+	if GameState.is_boss_fight and index == 0:
+		_spawn_boss()
+		return
 	var wave: Dictionary = GameState.current_waves[index]
 	var turret_cells: Array = wave.get("turret_cells", [])
 	var bat_cells: Array = wave.get("bat_cells", [])
@@ -639,6 +660,23 @@ func _spawn_wave(index: int) -> void:
 	_update_enemy_count_label()
 
 
+func _spawn_boss() -> void:
+	# Currently only act 1 has a custom boss; later acts can branch here.
+	if GameState.current_act != 1:
+		return
+	var room: RoomShape = GameState.current_room
+	var spawn_cell: Vector2i = room.enemy_spawn_cell if room != null else Vector2i(8, 8)
+	var spawn_world: Vector3 = _cell_to_world(spawn_cell)
+	var boss = BOSS_DRONE_SCRIPT.new()
+	spawn_root.add_child(boss)
+	boss.global_position = Vector3(spawn_world.x, BossDrone.HOVER_Y, spawn_world.z)
+	boss.died.connect(_on_hostile_died.bind("boss", boss))
+	boss.parts_changed.connect(_update_enemy_count_label)
+	_boss = boss
+	_show_wave_indicator(1, 1)
+	_update_enemy_count_label()
+
+
 func _collect_converter_cells() -> Dictionary:
 	var d: Dictionary = {}
 	for mod in GameState.queued_modifiers:
@@ -648,12 +686,11 @@ func _collect_converter_cells() -> Dictionary:
 	return d
 
 
-func _spawn_modifiers() -> void:
-	# Track a per-cell "stack height" so subsequent mods spawn on top of any
-	# surface (platform/cover) already placed there. Volume mods (jump pad,
-	# AoE bubbles, etc.) spawn at the current stack height but don't push it.
-	var stack_offsets: Dictionary = {}
-	for mod in GameState.queued_modifiers:
+func _spawn_modifiers_for_wave(wave_idx: int) -> void:
+	# Spawn only the mods tagged for this wave; the persistent _stack_offsets
+	# carries height info from prior waves so a wave-2 cover stacks on top of
+	# a wave-1 platform at the same cell.
+	for mod in GameState.modifiers_for_wave(wave_idx):
 		var cells: Array = mod.get("cells", [])
 		var effect_type: int = int(mod.get("type", -1))
 		var shape_mode: int = int(mod.get("shape_mode", 0))
@@ -662,7 +699,7 @@ func _spawn_modifiers() -> void:
 		if shape_mode == CardData.ShapeMode.LINE and cells.size() > 1:
 			var max_offset: float = 0.0
 			for c in cells:
-				max_offset = maxf(max_offset, float(stack_offsets.get(c, 0.0)))
+				max_offset = maxf(max_offset, float(_stack_offsets.get(c, 0.0)))
 			_spawn_line(effect_type, cells, max_offset)
 			if surface_inc > 0.0:
 				# The line mesh's top sits at avg_floor + max_offset + surface_inc.
@@ -675,14 +712,14 @@ func _spawn_modifiers() -> void:
 				for c in cells:
 					var cell_floor: float = _cell_to_world(c).y
 					var new_offset: float = line_top_y - cell_floor
-					stack_offsets[c] = maxf(float(stack_offsets.get(c, 0.0)), new_offset)
+					_stack_offsets[c] = maxf(float(_stack_offsets.get(c, 0.0)), new_offset)
 		else:
 			for c in cells:
-				var offset: float = float(stack_offsets.get(c, 0.0))
+				var offset: float = float(_stack_offsets.get(c, 0.0))
 				var pos := _cell_to_world(c) + Vector3(0, offset, 0)
 				_spawn_one(effect_type, pos, is_upgraded)
 				if surface_inc > 0.0:
-					stack_offsets[c] = offset + surface_inc
+					_stack_offsets[c] = offset + surface_inc
 
 
 func _surface_top_increment(effect_type: int) -> float:
@@ -692,7 +729,7 @@ func _surface_top_increment(effect_type: int) -> float:
 		CardData.EffectType.PLATFORM:
 			return 3.2  # 3.0 center + 0.2 half-thickness
 		CardData.EffectType.COVER:
-			return 2.0  # 1.0 center + 1.0 half-height
+			return 8.0  # 4.0 center + 4.0 half-height
 	return 0.0
 
 
@@ -713,8 +750,8 @@ func _spawn_line(effect_type: int, cells: Array, stack_y: float = 0.0) -> void:
 	var rot_y: float = atan2(-dz, dx)
 	match effect_type:
 		CardData.EffectType.COVER:
-			var wall := _make_static_box(Vector3(span, 2.0, 0.4), Color(0.5, 0.3, 0.1))
-			wall.position = center + Vector3(0, 1.0, 0)
+			var wall := _make_static_box(Vector3(span, 8.0, 0.4), Color(0.5, 0.3, 0.1))
+			wall.position = center + Vector3(0, 4.0, 0)
 			wall.rotation.y = rot_y
 			modifiers_root.add_child(wall)
 		CardData.EffectType.PLATFORM:
@@ -740,7 +777,7 @@ func _spawn_one(effect_type: int, pos: Vector3, is_upgraded: bool = false) -> vo
 			modifiers_root.add_child(hp)
 		CardData.EffectType.COVER:
 			var c := _make_cover()
-			c.position = pos + Vector3(0, 1.0, 0)
+			c.position = pos + Vector3(0, 4.0, 0)
 			modifiers_root.add_child(c)
 		CardData.EffectType.AMMO_CRATE:
 			var crate = AMMO_CRATE_SCRIPT.new()
@@ -800,6 +837,23 @@ func _spawn_one(effect_type: int, pos: Vector3, is_upgraded: bool = false) -> vo
 			else:
 				GameState.tesla_rifle_damage = 8
 				GameState.tesla_rifle_ammo_per_n_ticks = 5
+		CardData.EffectType.FLAME_TURRET:
+			var ft = FLAME_TURRET_SCRIPT.new()
+			if is_upgraded:
+				ft.range_m = 7.0
+				ft.tick_damage = 18
+			ft.position = pos
+			modifiers_root.add_child(ft)
+		CardData.EffectType.FLAMETHROWER:
+			GameState.flamethrower_active = true
+			if is_upgraded:
+				GameState.flamethrower_damage = 8
+				GameState.flamethrower_range = 11.0
+				GameState.flamethrower_ammo_per_n_ticks = 12
+			else:
+				GameState.flamethrower_damage = 5
+				GameState.flamethrower_range = 8.0
+				GameState.flamethrower_ammo_per_n_ticks = 8
 		CardData.EffectType.BANNER:
 			var banner = BANNER_SCRIPT.new()
 			if is_upgraded:
@@ -826,7 +880,7 @@ func _make_platform() -> StaticBody3D:
 
 
 func _make_cover() -> StaticBody3D:
-	return _make_static_box(Vector3(2.5, 2, 0.4), Color(0.5, 0.3, 0.1))
+	return _make_static_box(Vector3(2.5, 8, 0.4), Color(0.5, 0.3, 0.1))
 
 
 func _make_static_box(size: Vector3, color: Color) -> StaticBody3D:
@@ -849,6 +903,11 @@ func _make_static_box(size: Vector3, color: Color) -> StaticBody3D:
 
 func _update_enemy_count_label() -> void:
 	if enemy_hp_label == null:
+		return
+	if _boss != null and is_instance_valid(_boss):
+		# Boss fight: show phase + part counts (thrusters in P1, weakspots in P2).
+		var phase_label: String = "Phase 1" if _boss._phase == BossDrone.Phase.PHASE_1 else "Phase 2"
+		enemy_hp_label.text = "BOSS %s  Thrusters %d/8  Weakspots %d/6" % [phase_label, _boss._thrusters_alive, _boss._weakspots_alive]
 		return
 	var turrets_total: int = _turrets.size()
 	var bats_total: int = _bats.size()
@@ -889,6 +948,7 @@ func _on_player_died() -> void:
 	_ended = true
 	GameState.grenade_launcher_active = false
 	GameState.tesla_rifle_active = false
+	GameState.flamethrower_active = false
 	GameState.save_player_stats(_player)
 	_show_battle_result("RUN FAILED", Color(1, 0.4, 0.4))
 	await get_tree().create_timer(2.0).timeout

@@ -29,13 +29,21 @@ const _PREVIEW_CELL_SIZE: float = 2.0  # matches fight_phase.CELL_SIZE
 var _dev_button: Button
 var _dev_panel: Control
 var _dev_grid: GridContainer
+var _undo_button: Button
+var _wave_tabs: HBoxContainer
+var _wave_tab_buttons: Array[Button] = []
 
 
 func _ready() -> void:
 	GameState.hand_changed.connect(_refresh_hand)
-	GameState.energy_changed.connect(_refresh_status)
+	# Card phase now spends gold instead of energy.
+	GameState.gold_changed.connect(_refresh_status)
 	GameState.queue_changed.connect(_refresh_queue_view)
 	GameState.room_changed.connect(_on_room_changed)
+	GameState.selected_wave_changed.connect(_on_wave_changed)
+	# hand_changed fires after every play AND every undo, so it's the cheapest
+	# trigger for refreshing the Undo button's enabled state.
+	GameState.hand_changed.connect(_refresh_undo_button)
 	start_fight_button.pressed.connect(_on_start_fight_pressed)
 
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -44,10 +52,14 @@ func _ready() -> void:
 	_build_deck_viewer()
 	_build_dev_button()
 	_build_dev_panel()
+	_build_undo_button()
+	_build_wave_tabs()
 	_apply_room(GameState.current_room)
+	_refresh_wave_tabs()
 	_refresh_hand()
 	_refresh_status()
 	_refresh_queue_view()
+	_refresh_undo_button()
 
 
 func _build_player_stats_hud() -> void:
@@ -148,6 +160,7 @@ func _apply_room(room: RoomShape) -> void:
 
 func _on_room_changed(room: RoomShape) -> void:
 	_apply_room(room)
+	_refresh_wave_tabs()
 	_refresh_queue_view()
 
 
@@ -158,25 +171,32 @@ func _refresh_hand() -> void:
 		var view := CARD_SCENE.instantiate()
 		hand_container.add_child(view)
 		view.set_card(GameState.hand[i], i)
-		view.playable = GameState.hand[i].cost <= GameState.energy
+		view.playable = GameState.hand[i].cost <= GameState.gold
 	_refresh_status()
 
 
 func _refresh_status() -> void:
-	energy_label.text = "Energy: %d / %d" % [GameState.energy, GameState.max_energy]
-	deck_label.text = "Deck: %d" % GameState.draw_pile.size()
-	discard_label.text = "Discard: %d" % GameState.discard_pile.size()
+	# Energy → money: cards now cost dollars paid from gold.
+	energy_label.text = "Money: $%d" % GameState.gold
+	# No discard cycle anymore — hand is the entire deck. Hide the deck/discard
+	# counts since they'd always be 0 / hand.size().
+	deck_label.text = "Deck: %d" % GameState.hand.size()
+	discard_label.visible = false
+	# Show total plays across all waves so the player sees their full plan.
 	queue_label.text = "Queued: %d" % GameState.queued_modifiers.size()
+	if GameState.current_waves.size() > 1:
+		queue_label.text += "  (Wave %d)" % (GameState.selected_wave_index + 1)
 	for view in hand_container.get_children():
 		if view is CardView and view.card_data != null:
-			view.playable = view.card_data.cost <= GameState.energy
+			view.playable = view.card_data.cost <= GameState.gold
 
 
 func _refresh_queue_view() -> void:
-	# Collect every queued mod glyph that overlaps each cell so we can stack
-	# them in the marker label.
+	# Show only modifiers in the currently-selected wave + earlier waves (which
+	# persist into this wave). Later-wave plays don't appear here yet.
 	var stacks: Dictionary = {}
-	for mod in GameState.queued_modifiers:
+	var visible_mods: Array[Dictionary] = GameState.modifiers_through_wave(GameState.selected_wave_index)
+	for mod in visible_mods:
 		var glyph: String = _glyph_for(mod.get("type", -1))
 		for c in mod.get("cells", []):
 			if not stacks.has(c):
@@ -475,6 +495,78 @@ func _dev_add_to_hand(card: CardData) -> void:
 
 func _on_start_fight_pressed() -> void:
 	GameState.start_fight_phase()
+
+
+func _build_undo_button() -> void:
+	_undo_button = Button.new()
+	_undo_button.text = "Undo"
+	_undo_button.custom_minimum_size = Vector2(120, 48)
+	_undo_button.pressed.connect(_on_undo_pressed)
+	bottom_bar.add_child(_undo_button)
+	# Sit immediately to the left of "Start Fight ->" rather than after it.
+	bottom_bar.move_child(_undo_button, start_fight_button.get_index())
+
+
+func _on_undo_pressed() -> void:
+	GameState.undo_last_card()
+
+
+func _refresh_undo_button() -> void:
+	if _undo_button == null:
+		return
+	_undo_button.disabled = GameState.play_history.is_empty()
+
+
+func _build_wave_tabs() -> void:
+	_wave_tabs = HBoxContainer.new()
+	_wave_tabs.alignment = BoxContainer.ALIGNMENT_CENTER
+	_wave_tabs.add_theme_constant_override("separation", 6)
+	# Insert above the play zone so the tabs sit between the HUD and the grid.
+	var layout: VBoxContainer = $Layout
+	layout.add_child(_wave_tabs)
+	# After PlayerStatsHUD (added at index 0); place at index 1 so it's the
+	# first thing under the HUD strip.
+	layout.move_child(_wave_tabs, 1)
+
+
+func _refresh_wave_tabs() -> void:
+	if _wave_tabs == null:
+		return
+	for child in _wave_tabs.get_children():
+		child.queue_free()
+	_wave_tab_buttons.clear()
+	var n: int = GameState.current_waves.size()
+	# Hide the bar entirely for single-wave fights (boss fights, edge cases) —
+	# nothing to choose between.
+	if n <= 1:
+		_wave_tabs.visible = false
+		return
+	_wave_tabs.visible = true
+	for i in n:
+		var btn := Button.new()
+		btn.text = "Wave %d" % (i + 1)
+		btn.toggle_mode = true
+		btn.button_pressed = (i == GameState.selected_wave_index)
+		btn.custom_minimum_size = Vector2(110, 36)
+		btn.pressed.connect(_on_wave_tab_pressed.bind(i))
+		_wave_tabs.add_child(btn)
+		_wave_tab_buttons.append(btn)
+
+
+func _on_wave_tab_pressed(idx: int) -> void:
+	# Force the clicked tab pressed; clear others. Without this, two toggle
+	# buttons can both look pressed if rapid-clicked.
+	for i in _wave_tab_buttons.size():
+		_wave_tab_buttons[i].button_pressed = (i == idx)
+	GameState.select_wave(idx)
+
+
+func _on_wave_changed(_idx: int) -> void:
+	# Selected wave changed — rebuild grid (spawn cells differ per wave) and
+	# refresh the modifier preview overlay.
+	_apply_room(GameState.current_room)
+	_refresh_queue_view()
+	_refresh_status()
 
 
 func _build_view_deck_button() -> void:

@@ -15,6 +15,10 @@ enum PassiveType {
 	MAX_ENERGY_BONUS,
 	GOLD_PER_KILL_BONUS,
 	START_FULL_HEAL,
+	# effect_amount is treated as a multiplier (e.g. 1.4 for +40%) and stacks
+	# multiplicatively when acquired more than once.
+	ELECTRIC_DAMAGE_MULT,
+	FIRE_DAMAGE_MULT,
 }
 
 @export var id: StringName = &""
