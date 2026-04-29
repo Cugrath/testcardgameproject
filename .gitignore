@@ -15,3 +15,6 @@ Thumbs.db
 
 # QA / playtest screenshots (runtime artifacts)
 screenshots/
+
+# Export build output
+builds/

@@ -19,15 +19,25 @@ var _life: float = 0.0
 var _ignore: Node = null  # boss source — don't damage shooter
 var _consumed: bool = false
 var _homing_target: Node3D = null
+var _slow_count: int = 0
+# Re-resolve target every TARGET_REFRESH_INTERVAL seconds so a fresh
+# DECOY_PLAYER mid-flight pulls missiles away from the player; if the homed-on
+# decoy dies the missile cleanly falls back to the player on the next tick.
+const TARGET_REFRESH_INTERVAL: float = 0.2
+var _target_refresh_timer: float = 0.0
 var _query: PhysicsRayQueryParameters3D
 var _exclude_rids: Array[RID] = []
 
 
 func _ready() -> void:
+	# Group lets BLACK_HOLE find missiles via get_overlapping_areas() and pull
+	# them in. monitorable stays true so other Area3Ds (slow bubble, hole) can
+	# detect overlap — body_entered already fires regardless.
+	add_to_group("boss_missile")
 	collision_layer = 0
 	collision_mask = 1
 	monitoring = true
-	monitorable = false
+	monitorable = true
 	body_entered.connect(_on_body_entered)
 	if _query == null:
 		_query = PhysicsRayQueryParameters3D.new()
@@ -35,6 +45,30 @@ func _ready() -> void:
 		_query.collide_with_bodies = true
 		_query.exclude = _exclude_rids
 	_build_visuals()
+
+
+# TIME_SLOW_BUBBLE handles missiles via area_entered → apply_slow. Slow factor
+# compresses the homing turn rate, the per-frame step, and the lifetime clock,
+# so a slowed missile turns visibly slower and lives longer in the bubble.
+func apply_slow(delta_count: int) -> void:
+	_slow_count = max(0, _slow_count + delta_count)
+
+
+# Decoy-or-player resolver. Mirrors BossDrone._resolve_target so a placed
+# decoy steals missile attention from the player.
+func _resolve_target() -> Node3D:
+	var best: Node3D = null
+	var best_dist: float = INF
+	for d in get_tree().get_nodes_in_group("decoy"):
+		if not is_instance_valid(d):
+			continue
+		var dist: float = global_position.distance_to(d.global_position)
+		if dist <= d.aggro_radius and dist < best_dist:
+			best = d
+			best_dist = dist
+	if best != null:
+		return best
+	return get_tree().get_first_node_in_group("player")
 
 
 func setup(from: Vector3, dir: Vector3, dmg: int, src: Node = null, target: Node3D = null) -> void:
@@ -87,8 +121,16 @@ func _build_visuals() -> void:
 func _physics_process(delta: float) -> void:
 	if _consumed:
 		return
-	# Bend velocity toward the target (player). Stronger turn rate than turret
-	# bullets because these are explicit homing missiles.
+	var slow: float = 0.25 if _slow_count > 0 else 1.0
+	# Refresh target so DECOY_PLAYER cards placed mid-flight pull the missile
+	# off-course, and a destroyed decoy hands off back to the player cleanly.
+	_target_refresh_timer -= delta
+	var stale: bool = _homing_target == null or not is_instance_valid(_homing_target) or (_homing_target.has_method("is_dead") and _homing_target.is_dead())
+	if stale or _target_refresh_timer <= 0.0:
+		_homing_target = _resolve_target()
+		_target_refresh_timer = TARGET_REFRESH_INTERVAL
+	# Bend velocity toward the target (player or decoy). Stronger turn rate than
+	# turret bullets because these are explicit homing missiles.
 	if _homing_target != null and is_instance_valid(_homing_target):
 		var aim_off: float = HOMING_TARGET_HEAD_OFFSET
 		if _homing_target.has_method("aim_height"):
@@ -100,7 +142,7 @@ func _physics_process(delta: float) -> void:
 			var current: Vector3 = velocity / spd
 			var d: float = clampf(current.dot(desired), -1.0, 1.0)
 			var angle: float = acos(d)
-			var max_step: float = HOMING_TURN_RATE_RAD * delta
+			var max_step: float = HOMING_TURN_RATE_RAD * delta * slow
 			if angle > 0.0001:
 				var t: float = 1.0 if angle <= max_step else (max_step / angle)
 				velocity = current.slerp(desired, t).normalized() * spd
@@ -115,7 +157,7 @@ func _physics_process(delta: float) -> void:
 		look_at(global_position + fwd, up)
 
 	# Sweep raycast each frame to avoid tunneling through walls/floor.
-	var step: Vector3 = velocity * delta
+	var step: Vector3 = velocity * delta * slow
 	var from := global_position
 	var to: Vector3 = from + step
 	_query.from = from
@@ -135,7 +177,7 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 		return
 	global_position = to
-	_life += delta
+	_life += delta * slow
 	if _life >= max_lifetime:
 		_consumed = true
 		queue_free()

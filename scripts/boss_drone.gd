@@ -55,7 +55,12 @@ const WEAKSPOT_COLOR := Color(1.0, 0.30, 0.30)
 
 
 # Inner class for thrusters + weakspots — small Area3Ds with their own HP and
-# a destroyed signal so the boss can count them down.
+# a destroyed signal so the boss can count them down. Joins the hostile_enemy
+# + enemy groups when active so AoE/group-iteration damage sources (tesla coil,
+# flame turret, flamethrower, grenade AoE, explosive barrel, scarab bats,
+# converted friendly turret/bat/crawler) damage the parts directly. Phase-1
+# thrusters are active immediately; phase-2 weakspots stay inactive (hidden +
+# disabled) until the boss reveals them in _begin_transition.
 class BossPart extends Area3D:
 	signal destroyed
 	var hp: int = 25
@@ -63,6 +68,35 @@ class BossPart extends Area3D:
 	# re-enter take_damage and emit destroyed multiple times, double-decrementing
 	# the boss's part counter. The latch keeps that to a single emit per part.
 	var _destroyed_emitted: bool = false
+	var _slow_count: int = 0
+
+	func is_dead() -> bool:
+		return _destroyed_emitted
+
+	# Friendly fire / homing target offset — parts are small and centered on
+	# their own origin, so projectiles aim at the part's center.
+	func aim_height() -> float:
+		return 0.0
+
+	# TIME_SLOW_BUBBLE applies via body_entered on the boss + area_entered on
+	# parts. Tracking _slow_count here keeps individual parts slowable (used as
+	# part of the wider slow gameplay even though parts have no per-tick logic
+	# of their own — keeps the API uniform with other hostiles).
+	func apply_slow(delta_count: int) -> void:
+		_slow_count = max(0, _slow_count + delta_count)
+
+	# Toggles group membership. Hidden weakspots stay out of hostile_enemy until
+	# phase 2 reveals them — otherwise tesla coils etc would target invisible,
+	# collision-disabled parts buried inside the body.
+	func set_active(value: bool) -> void:
+		if value:
+			if not is_in_group("hostile_enemy"):
+				add_to_group("hostile_enemy")
+			if not is_in_group("enemy"):
+				add_to_group("enemy")
+		else:
+			remove_from_group("hostile_enemy")
+			remove_from_group("enemy")
 
 	func take_damage(amount: int, _attacker: Node = null) -> void:
 		if _destroyed_emitted:
@@ -70,6 +104,7 @@ class BossPart extends Area3D:
 		hp = max(hp - amount, 0)
 		if hp <= 0:
 			_destroyed_emitted = true
+			set_active(false)
 			destroyed.emit()
 			queue_free()
 
@@ -90,11 +125,43 @@ var _slides_done: int = 0
 var _contact_cooldown: float = 0.0
 var _missile_timer: float = MISSILE_INITIAL_DELAY
 var _dead: bool = false
+# TIME_SLOW_BUBBLE applies via body_entered → apply_slow on the boss body.
+# Slow factor compresses every per-tick value (bob, missile timer, contact
+# cooldown, slide motion, rotation) so the bubble has the same effect on the
+# boss that it has on a turret or projectile.
+var _slow_count: int = 0
+
+
+func apply_slow(delta_count: int) -> void:
+	_slow_count = max(0, _slow_count + delta_count)
+
+
+# Closest decoy in aggro range, or null. Used by missile + slide targeting so
+# DECOY_PLAYER cards actually pull boss attention away from the player.
+func _resolve_target() -> Node3D:
+	var best: Node3D = null
+	var best_dist: float = INF
+	for d in get_tree().get_nodes_in_group("decoy"):
+		if not is_instance_valid(d):
+			continue
+		var dist: float = global_position.distance_to(d.global_position)
+		if dist <= d.aggro_radius and dist < best_dist:
+			best = d
+			best_dist = dist
+	if best != null:
+		return best
+	return _player
 
 
 func _ready() -> void:
+	# NOT in hostile_enemy. The boss body is bullet-absorbing armor; parts (the
+	# thrusters in phase 1, weakspots in phase 2) carry HP and represent the
+	# boss for AoE / group-iteration damage sources. If we put the body in
+	# hostile_enemy, every iterator would find it, fail the take_damage check,
+	# and silently no-op — making tesla, flame, grenade AoE, scarab, etc useless
+	# against the boss. Keeping it in just "enemy" still satisfies fight-end
+	# checks via _has_alive_hostile reading _boss directly.
 	add_to_group("enemy")
-	add_to_group("hostile_enemy")
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	collision_layer = 1
 	collision_mask = 1
@@ -141,7 +208,9 @@ func _build_thrusters() -> void:
 		var sy: float = -1.0 if (i & 2) == 0 else 1.0
 		var sz: float = -1.0 if (i & 4) == 0 else 1.0
 		var pos := Vector3(sx * THRUSTER_OFFSET, sy * THRUSTER_OFFSET, sz * THRUSTER_OFFSET)
-		add_child(_make_thruster(pos))
+		var thruster := _make_thruster(pos)
+		add_child(thruster)
+		thruster.set_active(true)
 
 
 func _make_thruster(pos: Vector3) -> BossPart:
@@ -190,6 +259,9 @@ func _build_weakspots() -> void:
 			if c is CollisionShape3D:
 				c.disabled = true
 		add_child(part)
+		# Stays out of hostile_enemy / enemy groups until phase 2 reveals it,
+		# so iterators don't pick a hidden weakspot during phase 1.
+		part.set_active(false)
 
 
 func _make_weakspot(pos: Vector3) -> BossPart:
@@ -239,13 +311,15 @@ func _on_weakspot_destroyed() -> void:
 func _begin_transition() -> void:
 	_phase = Phase.TRANSITION
 	# Reveal weakspots immediately (faded in) so the player can read what they
-	# are while the boss is falling.
+	# are while the boss is falling. Add them to hostile_enemy so AoE damage
+	# sources start picking them up the moment they become legit targets.
 	for c in get_children():
 		if c is BossPart and not c.visible:
 			c.visible = true
 			for sub in c.get_children():
 				if sub is CollisionShape3D:
 					sub.disabled = false
+			c.set_active(true)
 	# Fall to the floor.
 	var tw := create_tween()
 	tw.tween_property(self, "global_position:y", PHASE2_Y, FALL_DURATION) \
@@ -267,17 +341,21 @@ func _physics_process(delta: float) -> void:
 		return
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group("player")
+	# TIME_SLOW_BUBBLE compresses every per-tick value the boss reads. Slide,
+	# bob, rotate, missile timer, contact cooldown — all use dt below.
+	var slow: float = 0.25 if _slow_count > 0 else 1.0
+	var dt: float = delta * slow
 	if _contact_cooldown > 0.0:
-		_contact_cooldown = max(0.0, _contact_cooldown - delta)
+		_contact_cooldown = max(0.0, _contact_cooldown - dt)
 
 	match _phase:
 		Phase.PHASE_1:
-			_phase1_tick(delta)
+			_phase1_tick(dt)
 		Phase.TRANSITION:
 			# Tween drives Y; just keep velocity zeroed.
 			velocity = Vector3.ZERO
 		Phase.PHASE_2:
-			_phase2_tick(delta)
+			_phase2_tick(dt, slow)
 
 
 func _phase1_tick(delta: float) -> void:
@@ -293,13 +371,13 @@ func _phase1_tick(delta: float) -> void:
 		_missile_timer = MISSILE_SWARM_INTERVAL
 
 
-func _phase2_tick(delta: float) -> void:
+func _phase2_tick(delta: float, slow: float) -> void:
 	# Apply slam damage continuously regardless of sub-state — the boss can
 	# still touch the player while pausing/hovering if the player runs into it.
 	_apply_slam_damage(delta)
 	match _p2_sub:
 		P2Sub.SLIDING:
-			_phase2_slide(delta)
+			_phase2_slide(delta, slow)
 		P2Sub.PAUSING:
 			_phase2_pause(delta)
 		P2Sub.RISING, P2Sub.FALLING:
@@ -311,15 +389,33 @@ func _phase2_tick(delta: float) -> void:
 
 
 func _apply_slam_damage(_delta: float) -> void:
-	if _contact_cooldown <= 0.0 and _player != null and is_instance_valid(_player):
+	if _contact_cooldown > 0.0:
+		return
+	# Damage everything friendly (player + decoys) caught inside the slam
+	# radius. A single cooldown tick covers all hits so the boss can't multi-hit
+	# a tightly-clustered decoy + player combo.
+	var did_hit: bool = false
+	if _player != null and is_instance_valid(_player):
 		if global_position.distance_to(_player.global_position) <= CONTACT_RADIUS:
 			if _player.has_method("take_damage"):
 				_player.take_damage(CONTACT_DAMAGE, global_position)
-			_contact_cooldown = CONTACT_COOLDOWN
+			did_hit = true
+	for d in get_tree().get_nodes_in_group("decoy"):
+		if not is_instance_valid(d):
+			continue
+		if global_position.distance_to(d.global_position) <= CONTACT_RADIUS:
+			if d.has_method("take_damage"):
+				d.take_damage(CONTACT_DAMAGE)
+			did_hit = true
+	if did_hit:
+		_contact_cooldown = CONTACT_COOLDOWN
 
 
-func _phase2_slide(_delta: float) -> void:
-	velocity = _slide_dir * SLIDE_SPEED
+func _phase2_slide(_delta: float, slow: float) -> void:
+	# Velocity is rewritten each frame, so scale by the slow factor here rather
+	# than try to stretch move_and_slide's internal dt — the bubble visibly
+	# crawls the boss's slide.
+	velocity = _slide_dir * SLIDE_SPEED * slow
 	move_and_slide()
 	# Slide only ends on a real wall (filter floor/ceiling normals so the slight
 	# floor contact at PHASE2_Y doesn't end every slide after a few cm).
@@ -421,6 +517,10 @@ func _resume_sliding_after_hover() -> void:
 func _spawn_missile_swarm() -> void:
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group("player")
+	# DECOY_PLAYER pulls missile aim away from the player. Missiles re-resolve
+	# their target each tick (see boss_missile.gd) so handing them the decoy at
+	# spawn time is just an opening hint.
+	var aim_target: Node3D = _resolve_target()
 	var count: int = randi_range(MISSILE_COUNT_MIN, MISSILE_COUNT_MAX)
 	for i in count:
 		# Spawn around the body shell — random direction on a sphere.
@@ -433,14 +533,18 @@ func _spawn_missile_swarm() -> void:
 		var initial_dir: Vector3 = dir
 		var missile = BOSS_MISSILE_SCRIPT.new()
 		get_parent().add_child(missile)
-		missile.setup(spawn_pos, initial_dir, missile.damage, self, _player)
+		missile.setup(spawn_pos, initial_dir, missile.damage, self, aim_target)
 
 
 func _pick_new_slide_dir(avoid: Vector3 = Vector3.ZERO) -> void:
-	if _player == null or not is_instance_valid(_player):
+	# DECOY_PLAYER aggro rerouting: a decoy in range out-prioritizes the
+	# player, so the boss charges toward the placed decoy instead. Once the
+	# decoy is destroyed (or out of range) it falls back to the player.
+	var aim_target: Node3D = _resolve_target()
+	if aim_target == null or not is_instance_valid(aim_target):
 		_slide_dir = Vector3.RIGHT
 		return
-	var to_player: Vector3 = _player.global_position - global_position
+	var to_player: Vector3 = aim_target.global_position - global_position
 	# Horizontal-only chase. Pick the dominant axis toward the player; if that
 	# axis matches the wall we just slammed, fall back to the perpendicular one
 	# so we don't keep grinding the same wall.

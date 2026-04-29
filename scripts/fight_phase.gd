@@ -673,6 +673,16 @@ func _spawn_boss() -> void:
 	boss.died.connect(_on_hostile_died.bind("boss", boss))
 	boss.parts_changed.connect(_update_enemy_count_label)
 	_boss = boss
+	# ENEMY_CONVERTER fallback for boss fights: there's no enemy to flip on the
+	# placed cell, so spawn a friendly turret there instead. Gives the card a
+	# meaningful boss-fight use (a permanent ally fighting alongside the player).
+	var converter_cells: Dictionary = _collect_converter_cells()
+	for cell in converter_cells:
+		var ally: EnemyTurret = ENEMY_SCENE.instantiate()
+		ally.position = _cell_to_world(cell)
+		ally.set_friendly(true)
+		spawn_root.add_child(ally)
+		_turret_cells[cell] = ally
 	_show_wave_indicator(1, 1)
 	_update_enemy_count_label()
 

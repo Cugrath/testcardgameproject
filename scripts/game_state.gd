@@ -382,18 +382,19 @@ func start_game_over_phase(victory: bool) -> void:
 
 
 func _load_starting_deck() -> void:
-	# Cards no longer cycle through draw/discard — they live in hand for the
-	# whole run and just stay there each time they're played. So we populate
-	# hand directly at run start.
+	# Standard deckbuilder draw/discard cycle: starting cards live in draw_pile,
+	# get drawn into hand at the start of each card phase, and move to discard
+	# when played. Reshuffles when draw_pile empties.
 	hand.clear()
 	draw_pile.clear()
+	discard_pile.clear()
 	for p in STARTING_DECK_PATHS:
 		var res := load(p)
 		if res is CardData:
-			hand.append(res)
+			draw_pile.append(res)
 		else:
 			push_warning("Missing or invalid card resource: %s" % p)
-	hand.shuffle()
+	draw_pile.shuffle()
 
 
 func _load_room_pool() -> void:
@@ -572,7 +573,11 @@ func start_card_phase() -> void:
 	selected_wave_index = 0
 	current_room = _pick_random_room()
 	_roll_spawns(current_room)
-	# No more _discard_hand / draw_cards — cards stay in hand across phases.
+	# Discard last fight's hand and draw a fresh hand from the deck. HAND_SIZE
+	# is the base draw count; sleight_of_hand passive boosts it via
+	# hand_size_bonus. draw_cards reshuffles discard into draw when empty.
+	_discard_hand()
+	draw_cards(HAND_SIZE + hand_size_bonus)
 	room_changed.emit(current_room)
 	energy_changed.emit()
 	# Refresh the money HUD via gold_changed (card UI listens for this).
@@ -666,11 +671,15 @@ func _rarity_weight(rarity: int) -> float:
 func add_card(card: CardData) -> void:
 	if card == null:
 		return
-	# Reward cards land directly in hand (no draw/discard cycle anymore).
-	hand.append(card)
+	# Reward + shop cards join the deck (draw_pile) so they're eligible for the
+	# next card phase's draw. Goes to draw rather than discard so the player
+	# sees the new card sooner.
+	draw_pile.append(card)
 	hand_changed.emit()
 
 
+# Dev-panel helper: drops a card straight into the current hand without
+# touching the deck. Used by the in-game card-test UI; not for normal gameplay.
 func add_card_to_hand(card: CardData) -> void:
 	if card == null:
 		return
@@ -729,7 +738,8 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 	if idx < 0 or idx >= hand.size():
 		return false
 	var card: CardData = hand[idx]
-	# Cards now cost dollars (paid from gold) and stay in hand on play.
+	# Cards cost dollars (paid from gold). On play, the card moves from hand to
+	# discard pile so the player can't replay the same card without redrawing.
 	if card.cost > gold:
 		return false
 
@@ -737,6 +747,8 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 	# effect_amount is the dollar amount gained. Net change = effect_amount - cost.
 	if card.effect_type == CardData.EffectType.ENERGY_BOOST:
 		gold = gold - card.cost + int(card.effect_amount)
+		hand.remove_at(idx)
+		discard_pile.append(card)
 		play_history.append({
 			"card": card,
 			"hand_index": idx,
@@ -781,7 +793,9 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 		"is_upgraded": card.is_upgraded,
 		"wave_index": selected_wave_index,
 	})
-	# Card stays in hand — no remove, no discard.
+	# Move card from hand to discard. Undo restores it via play_history.
+	hand.remove_at(idx)
+	discard_pile.append(card)
 	play_history.append({
 		"card": card,
 		"hand_index": idx,
@@ -839,7 +853,14 @@ func undo_last_card() -> bool:
 	var queue_pop: bool = bool(entry["queue_pop"])
 	if queue_pop and not queued_modifiers.is_empty():
 		queued_modifiers.pop_back()
-	# Card already lives in hand (plays don't move it anymore). Just refund gold.
+	# Pop the card off discard and reinsert at its original hand position.
+	# Discard's last entry is the card we just played (LIFO matches play_history).
+	var card: CardData = entry.get("card", null)
+	if card != null and not discard_pile.is_empty() and discard_pile[discard_pile.size() - 1] == card:
+		discard_pile.pop_back()
+		var hand_index: int = int(entry.get("hand_index", hand.size()))
+		hand_index = clampi(hand_index, 0, hand.size())
+		hand.insert(hand_index, card)
 	gold += gold_refund
 	gold_changed.emit()
 	queue_changed.emit()

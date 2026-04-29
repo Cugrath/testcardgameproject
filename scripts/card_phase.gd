@@ -178,10 +178,11 @@ func _refresh_hand() -> void:
 func _refresh_status() -> void:
 	# Energy → money: cards now cost dollars paid from gold.
 	energy_label.text = "Money: $%d" % GameState.gold
-	# No discard cycle anymore — hand is the entire deck. Hide the deck/discard
-	# counts since they'd always be 0 / hand.size().
-	deck_label.text = "Deck: %d" % GameState.hand.size()
-	discard_label.visible = false
+	# Draw + discard counts let the player track what's left in the cycle —
+	# draw_pile auto-reshuffles from discard when empty (see GameState.draw_cards).
+	deck_label.text = "Deck: %d" % GameState.draw_pile.size()
+	discard_label.visible = true
+	discard_label.text = "Discard: %d" % GameState.discard_pile.size()
 	# Show total plays across all waves so the player sees their full plan.
 	queue_label.text = "Queued: %d" % GameState.queued_modifiers.size()
 	if GameState.current_waves.size() > 1:

@@ -90,3 +90,21 @@ func _physics_process(delta: float) -> void:
 			cb.global_position += pull * 0.6
 		else:
 			body.global_position += pull
+	# Boss missiles are Area3Ds, not bodies — pull them in via overlapping
+	# areas. Reaching the core consumes the missile, giving BLACK_HOLE a
+	# defensive "missile sweep" use during the act-1 boss phase 1.
+	for area in get_overlapping_areas():
+		if area == null or not is_instance_valid(area):
+			continue
+		if not area.is_in_group("boss_missile"):
+			continue
+		var to_center_a: Vector3 = global_position - area.global_position
+		var dist_a: float = to_center_a.length()
+		if dist_a <= 1.0:
+			area.queue_free()
+			continue
+		# Stronger pull on missiles than on enemies — they're light, fast, and
+		# the player should feel like the hole actually catches them.
+		var falloff_a: float = clampf(dist_a / radius, 0.0, 1.0)
+		var step_a: float = pull_strength * 1.5 * falloff_a
+		area.global_position += to_center_a.normalized() * step_a * step_dt

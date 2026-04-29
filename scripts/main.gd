@@ -30,6 +30,15 @@ func _swap_phase(phase: int) -> void:
 		_current_phase_node.queue_free()
 		_current_phase_node = null
 
+	# Shop is the only script-only phase that lives in 3D (walkable shop room),
+	# so it gets a Node3D base instead of a Control. Everything else uses Control.
+	if phase == GameState.Phase.SHOP:
+		var shop := Node3D.new()
+		shop.set_script(SHOP_PHASE_SCRIPT)
+		_current_phase_node = shop
+		phase_root.add_child(shop)
+		return
+
 	var script_for_phase: Script = null
 	match phase:
 		GameState.Phase.REWARD: script_for_phase = REWARD_PHASE_SCRIPT
@@ -38,7 +47,6 @@ func _swap_phase(phase: int) -> void:
 		GameState.Phase.UPGRADE: script_for_phase = UPGRADE_PHASE_SCRIPT
 		GameState.Phase.PASSIVE: script_for_phase = PASSIVE_PHASE_SCRIPT
 		GameState.Phase.REST: script_for_phase = REST_PHASE_SCRIPT
-		GameState.Phase.SHOP: script_for_phase = SHOP_PHASE_SCRIPT
 		GameState.Phase.GAME_OVER: script_for_phase = GAME_OVER_PHASE_SCRIPT
 
 	if script_for_phase != null:
