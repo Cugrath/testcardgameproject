@@ -27,11 +27,7 @@ func _full_rect(c: Control) -> void:
 
 
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.06, 0.10, 0.14, 1.0)
-	_full_rect(bg)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	add_child(BlueprintStyle.make_screen_bg())
 
 	var hud := HBoxContainer.new()
 	hud.set_script(PLAYER_STATS_HUD_SCRIPT)
@@ -49,6 +45,7 @@ func _build_ui() -> void:
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	panel.custom_minimum_size = Vector2(1100, 700)
+	BlueprintStyle.style_panel(panel, BlueprintStyle.PANEL, BlueprintStyle.NODE_UPGRADE)
 	add_child(panel)
 
 	var margin := MarginContainer.new()
@@ -69,12 +66,14 @@ func _build_ui() -> void:
 	var title := Label.new()
 	title.text = "Choose a card to UPGRADE"
 	title.add_theme_font_size_override("font_size", 26)
+	BlueprintStyle.style_label(title, BlueprintStyle.NODE_UPGRADE)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 
 	var skip_btn := Button.new()
 	skip_btn.text = "Skip"
 	skip_btn.custom_minimum_size = Vector2(120, 36)
+	BlueprintStyle.style_button(skip_btn)
 	skip_btn.pressed.connect(_on_skip)
 	header.add_child(skip_btn)
 
@@ -112,6 +111,7 @@ func _populate() -> void:
 			btn.text = "No Upgrade"
 		btn.disabled = not upgradable
 		btn.custom_minimum_size = Vector2(140, 32)
+		BlueprintStyle.style_button(btn, BlueprintStyle.NODE_UPGRADE)
 		btn.pressed.connect(_on_upgrade.bind(card))
 		col.add_child(btn)
 
@@ -133,7 +133,7 @@ func _open_preview(base: CardData, upgraded: CardData) -> void:
 	add_child(overlay)
 	var backdrop := ColorRect.new()
 	_full_rect(backdrop)
-	backdrop.color = Color(0, 0, 0, 0.78)
+	backdrop.color = Color(0.02, 0.08, 0.20, 0.85)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.add_child(backdrop)
 	var panel := PanelContainer.new()
@@ -144,6 +144,7 @@ func _open_preview(base: CardData, upgraded: CardData) -> void:
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	panel.custom_minimum_size = Vector2(720, 480)
+	BlueprintStyle.style_panel(panel, BlueprintStyle.PANEL, BlueprintStyle.NODE_UPGRADE)
 	overlay.add_child(panel)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 28)
@@ -157,6 +158,7 @@ func _open_preview(base: CardData, upgraded: CardData) -> void:
 	var title := Label.new()
 	title.text = "Confirm Upgrade?"
 	title.add_theme_font_size_override("font_size", 28)
+	BlueprintStyle.style_label(title, BlueprintStyle.TEXT)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
@@ -169,7 +171,7 @@ func _open_preview(base: CardData, upgraded: CardData) -> void:
 	var arrow := Label.new()
 	arrow.text = "→"
 	arrow.add_theme_font_size_override("font_size", 48)
-	arrow.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+	BlueprintStyle.style_label(arrow, BlueprintStyle.NODE_UPGRADE)
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	compare_row.add_child(arrow)
 
@@ -182,11 +184,13 @@ func _open_preview(base: CardData, upgraded: CardData) -> void:
 	var cancel_btn := Button.new()
 	cancel_btn.text = "Cancel"
 	cancel_btn.custom_minimum_size = Vector2(180, 44)
+	BlueprintStyle.style_button(cancel_btn)
 	cancel_btn.pressed.connect(overlay.queue_free)
 	btn_row.add_child(cancel_btn)
 	var confirm_btn := Button.new()
 	confirm_btn.text = "Confirm Upgrade"
 	confirm_btn.custom_minimum_size = Vector2(220, 44)
+	BlueprintStyle.style_button(confirm_btn, BlueprintStyle.SUCCESS)
 	confirm_btn.pressed.connect(_confirm_upgrade.bind(base, overlay))
 	btn_row.add_child(confirm_btn)
 
@@ -198,6 +202,7 @@ func _make_preview_column(label_text: String, card: CardData) -> Control:
 	var heading := Label.new()
 	heading.text = label_text
 	heading.add_theme_font_size_override("font_size", 16)
+	BlueprintStyle.style_label(heading, BlueprintStyle.TEXT_MUTED)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(heading)
 	var view := CARD_SCENE.instantiate()

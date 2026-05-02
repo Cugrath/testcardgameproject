@@ -24,11 +24,7 @@ func _full_rect(c: Control) -> void:
 
 
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.06, 0.12, 0.10, 1.0)
-	_full_rect(bg)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	add_child(BlueprintStyle.make_screen_bg())
 
 	var hud := HBoxContainer.new()
 	hud.set_script(PLAYER_STATS_HUD_SCRIPT)
@@ -50,14 +46,14 @@ func _build_ui() -> void:
 	var title := Label.new()
 	title.text = "Rest Site"
 	title.add_theme_font_size_override("font_size", 40)
-	title.add_theme_color_override("font_color", Color(0.4, 0.95, 0.55))
+	BlueprintStyle.style_label(title, BlueprintStyle.NODE_REST, true)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
 	var subtitle := Label.new()
 	subtitle.text = "Pick one. The choice is yours."
 	subtitle.add_theme_font_size_override("font_size", 16)
-	subtitle.add_theme_color_override("font_color", Color(0.78, 0.82, 0.92))
+	BlueprintStyle.style_label(subtitle, BlueprintStyle.TEXT_MUTED)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(subtitle)
 
@@ -73,12 +69,7 @@ func _build_ui() -> void:
 func _make_choice(label: String, desc: String, cb: Callable) -> Control:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(280, 220)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.10, 0.18, 0.14, 1)
-	sb.set_corner_radius_all(8)
-	sb.set_border_width_all(2)
-	sb.border_color = Color(0.40, 0.95, 0.55)
-	panel.add_theme_stylebox_override("panel", sb)
+	BlueprintStyle.style_panel(panel, BlueprintStyle.PANEL, BlueprintStyle.NODE_REST)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 18)
@@ -94,18 +85,21 @@ func _make_choice(label: String, desc: String, cb: Callable) -> Control:
 	var name_lbl := Label.new()
 	name_lbl.text = label
 	name_lbl.add_theme_font_size_override("font_size", 22)
+	BlueprintStyle.style_label(name_lbl, BlueprintStyle.TEXT)
 	col.add_child(name_lbl)
 
 	var desc_lbl := Label.new()
 	desc_lbl.text = desc
 	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc_lbl.add_theme_font_size_override("font_size", 14)
+	BlueprintStyle.style_label(desc_lbl, BlueprintStyle.TEXT_MUTED)
 	desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(desc_lbl)
 
 	var btn := Button.new()
 	btn.text = "Choose"
 	btn.custom_minimum_size = Vector2(180, 36)
+	BlueprintStyle.style_button(btn, BlueprintStyle.NODE_REST)
 	btn.pressed.connect(cb)
 	col.add_child(btn)
 

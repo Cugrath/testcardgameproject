@@ -89,6 +89,15 @@ const COUNTER_TRIM := Color(0.40, 0.32, 0.22)
 const CART_FRAME := Color(0.55, 0.58, 0.62)
 const CART_HANDLE := Color(0.85, 0.20, 0.18)
 const EXIT_PAD_COLOR := Color(0.95, 0.55, 0.20)
+# Door mounted flat against the south wall — replaces the old floor pad.
+const EXIT_DOOR_W: float = 1.6
+const EXIT_DOOR_H: float = 2.4
+const EXIT_DOOR_T: float = 0.10
+const EXIT_DOOR_FRAME_THICK: float = 0.12
+const EXIT_DOOR_FRAME_DEPTH: float = 0.06
+const EXIT_DOOR_COLOR := Color(0.45, 0.30, 0.18)
+const EXIT_DOOR_FRAME_COLOR := Color(0.92, 0.88, 0.78)
+const EXIT_DOOR_HANDLE_COLOR := Color(0.85, 0.75, 0.30)
 const CHECKOUT_BTN_COLOR := Color(0.30, 0.85, 0.35)
 const CHECKOUT_BTN_DISABLED := Color(0.50, 0.30, 0.25)
 
@@ -975,11 +984,15 @@ func _build_pedestals_and_items() -> void:
 	_items.append(remove_item)
 	add_child(remove_ped)
 
-	# Exit pad in the central area, between Basic and Checkout zones.
-	var exit_pad := _make_exit_pad()
-	exit_pad.position = Vector3(0, 0, STORE_HALF_Z - 1.6)
-	add_child(exit_pad)
-	_pedestals.append(exit_pad)
+	# Exit door mounted flush on the south wall (the player approaches from -Z
+	# and walks toward +Z to leave). Walking into the trigger or pressing E on
+	# the door opens the exit modal.
+	var exit_door := _make_exit_door()
+	# Door's back face sits against the wall interior (+STORE_HALF_Z); local
+	# origin is the door's bottom-center, local +Z is into the wall.
+	exit_door.position = Vector3(0, 0, STORE_HALF_Z - EXIT_DOOR_T * 0.5)
+	add_child(exit_door)
+	_pedestals.append(exit_door)
 
 
 func _make_pedestal_node(world_pos: Vector3, ped_kind: String) -> StaticBody3D:
@@ -1159,40 +1172,105 @@ func _attach_card_viewport_texture(item: Node3D) -> void:
 
 # --- Exit pad ----------------------------------------------------------------
 
-func _make_exit_pad() -> StaticBody3D:
-	var pad := _make_box(Vector3(2.2, 0.12, 2.2), EXIT_PAD_COLOR)
-	for c in pad.get_children():
+func _make_exit_door() -> StaticBody3D:
+	# Flat door panel mounted on the south wall. Local origin = door bottom-
+	# center on the floor; local -Z faces the room interior (player side).
+	# Kind stays "exit_pad" to match the existing focus/E hooks.
+	var door := _make_box(Vector3(EXIT_DOOR_W, EXIT_DOOR_H, EXIT_DOOR_T), EXIT_DOOR_COLOR)
+	# _make_box centers geometry on its origin; lift so the bottom rests on
+	# the floor and reskin the panel mesh as wood.
+	for c in door.get_children():
 		if c is CollisionShape3D or c is MeshInstance3D:
-			c.position.y = 0.06
+			c.position.y = EXIT_DOOR_H * 0.5
 		if c is MeshInstance3D:
 			var m := StandardMaterial3D.new()
-			m.albedo_color = EXIT_PAD_COLOR
-			m.emission_enabled = true
-			m.emission = EXIT_PAD_COLOR
-			m.emission_energy_multiplier = 2.5
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = EXIT_DOOR_COLOR
+			m.roughness = 0.85
+			m.metallic = 0.05
 			c.material_override = m
-	pad.set_meta("kind", "exit_pad")
-	var label := _make_billboard_label(
-		"Exit Shop\n(walk on pad or press E)",
-		Color(1.0, 0.85, 0.45),
-		Vector3(0, 1.6, 0)
-	)
-	pad.add_child(label)
-	# Trigger area.
+	door.set_meta("kind", "exit_pad")
+
+	# Trim around the door (top + two sides) sitting just proud of the panel
+	# on the player-facing side.
+	var trim_z: float = -EXIT_DOOR_T * 0.5 - EXIT_DOOR_FRAME_DEPTH * 0.5
+	var trim_top := _make_door_trim(Vector3(EXIT_DOOR_W + EXIT_DOOR_FRAME_THICK * 2.0, EXIT_DOOR_FRAME_THICK, EXIT_DOOR_FRAME_DEPTH))
+	trim_top.position = Vector3(0, EXIT_DOOR_H + EXIT_DOOR_FRAME_THICK * 0.5, trim_z)
+	door.add_child(trim_top)
+	var trim_l := _make_door_trim(Vector3(EXIT_DOOR_FRAME_THICK, EXIT_DOOR_H, EXIT_DOOR_FRAME_DEPTH))
+	trim_l.position = Vector3(-EXIT_DOOR_W * 0.5 - EXIT_DOOR_FRAME_THICK * 0.5, EXIT_DOOR_H * 0.5, trim_z)
+	door.add_child(trim_l)
+	var trim_r := _make_door_trim(Vector3(EXIT_DOOR_FRAME_THICK, EXIT_DOOR_H, EXIT_DOOR_FRAME_DEPTH))
+	trim_r.position = Vector3(EXIT_DOOR_W * 0.5 + EXIT_DOOR_FRAME_THICK * 0.5, EXIT_DOOR_H * 0.5, trim_z)
+	door.add_child(trim_r)
+
+	# Brass knob on the player-facing side, right-hand position.
+	var handle := MeshInstance3D.new()
+	var handle_mesh := SphereMesh.new()
+	handle_mesh.radius = 0.08
+	handle_mesh.height = 0.16
+	handle.mesh = handle_mesh
+	var hm := StandardMaterial3D.new()
+	hm.albedo_color = EXIT_DOOR_HANDLE_COLOR
+	hm.metallic = 0.7
+	hm.roughness = 0.25
+	handle.material_override = hm
+	handle.position = Vector3(EXIT_DOOR_W * 0.5 - 0.18, EXIT_DOOR_H * 0.5, -EXIT_DOOR_T * 0.5 - 0.05)
+	door.add_child(handle)
+
+	# EXIT label above the door, facing -Z (toward the player). Per the project
+	# Label3D quirk: text faces +basis.z, so to face -Z we yaw by PI.
+	var label_z: float = -EXIT_DOOR_T * 0.5 - EXIT_DOOR_FRAME_DEPTH - 0.02
+	var label := Label3D.new()
+	label.text = "EXIT"
+	label.font_size = 64
+	label.outline_size = 8
+	label.modulate = Color(1.0, 0.85, 0.45)
+	label.outline_modulate = Color(0, 0, 0, 1)
+	label.shaded = false
+	label.pixel_size = 0.005
+	label.position = Vector3(0, EXIT_DOOR_H + EXIT_DOOR_FRAME_THICK + 0.55, label_z)
+	label.rotation.y = PI
+	door.add_child(label)
+
+	var hint := Label3D.new()
+	hint.text = "(walk up or press E)"
+	hint.font_size = 28
+	hint.outline_size = 6
+	hint.modulate = Color(0.92, 0.96, 1.0)
+	hint.outline_modulate = Color(0, 0, 0, 1)
+	hint.shaded = false
+	hint.pixel_size = 0.005
+	hint.position = Vector3(0, EXIT_DOOR_H + EXIT_DOOR_FRAME_THICK + 0.18, label_z)
+	hint.rotation.y = PI
+	door.add_child(hint)
+
+	# Trigger area in front of the door — walking into it opens the exit modal.
 	var trigger := Area3D.new()
 	trigger.collision_layer = 0
 	trigger.monitoring = true
 	trigger.monitorable = false
 	var tcol := CollisionShape3D.new()
 	var tbox := BoxShape3D.new()
-	tbox.size = Vector3(2.0, 1.5, 2.0)
+	tbox.size = Vector3(EXIT_DOOR_W + 0.4, EXIT_DOOR_H, 1.6)
 	tcol.shape = tbox
-	tcol.position = Vector3(0, 0.75, 0)
+	tcol.position = Vector3(0, EXIT_DOOR_H * 0.5, -EXIT_DOOR_T * 0.5 - 0.8)
 	trigger.add_child(tcol)
 	trigger.body_entered.connect(_on_exit_pad_entered)
-	pad.add_child(trigger)
-	return pad
+	door.add_child(trigger)
+
+	return door
+
+
+func _make_door_trim(size: Vector3) -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	m.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = EXIT_DOOR_FRAME_COLOR
+	mat.roughness = 0.7
+	m.material_override = mat
+	return m
 
 
 func _on_exit_pad_entered(body: Node) -> void:
@@ -1745,34 +1823,28 @@ func _apply_item_purchase(item: Node3D) -> void:
 				GameState.remove_card(card)
 
 
-# Force-checkout everything anywhere (held + cart + counter) — used by the
-# exit modal's "Check out" path.
+# Exit-modal "Check out" path. Only purchases items physically placed on the
+# checkout counter — items the player is still carrying or pushing in the cart
+# are abandoned (the shop unloads on exit anyway). The counter is the explicit
+# "I want to buy this" signal; held/cart items shouldn't be silently charged.
 func _force_checkout_all() -> bool:
-	var all_items: Array[Node3D] = []
-	if _held_item != null:
-		all_items.append(_held_item)
-	if _cart != null:
-		for it in _cart.get_meta("items", []):
-			all_items.append(it)
+	var counter_items: Array[Node3D] = []
 	if _counter != null:
 		for it in _counter.get_meta("items", []):
-			all_items.append(it)
-	if all_items.is_empty():
-		return true  # nothing to buy
+			counter_items.append(it)
+	if counter_items.is_empty():
+		return true  # nothing on the counter, leave is free
 	var total: int = 0
-	for it in all_items:
+	for it in counter_items:
 		total += int(it.get_meta("price", 0))
 	if not GameState.spend_gold(total):
 		return false
-	for it in all_items:
+	for it in counter_items:
 		_apply_item_purchase(it)
 		it.queue_free()
 		_items.erase(it)
-	if _cart != null:
-		_cart.set_meta("items", [])
 	if _counter != null:
 		_counter.set_meta("items", [])
-	_held_item = null
 	_refresh_counter_total()
 	return true
 
@@ -1865,18 +1937,11 @@ func _open_exit_modal() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 	var sub := Label.new()
-	# Sum total of everything held / in cart / on counter for the modal display.
-	var total: int = 0
-	if _held_item != null:
-		total += int(_held_item.get_meta("price", 0))
-	if _cart != null:
-		for it in _cart.get_meta("items", []):
-			total += int(it.get_meta("price", 0))
-	if _counter != null:
-		for it in _counter.get_meta("items", []):
-			total += int(it.get_meta("price", 0))
+	# Display total reflects only what's on the counter — items in hand or in
+	# the cart aren't auto-purchased on exit (matches _force_checkout_all).
+	var total: int = _counter_total_price()
 	if total > 0:
-		sub.text = "You have unchecked items totaling $%d.\nWhat do you want to do?" % total
+		sub.text = "Counter total: $%d.\nWhat do you want to do?" % total
 	else:
 		sub.text = "Are you sure you want to leave the shop?"
 	sub.add_theme_font_size_override("font_size", 16)
@@ -2129,7 +2194,7 @@ func _build_ui() -> void:
 	_crosshair.offset_bottom = 2.0
 	_ui.add_child(_crosshair)
 	var hint := Label.new()
-	hint.text = "WASD move  ·  Mouse look  ·  Space jump  ·  E interact  ·  Walk to exit pad to leave"
+	hint.text = "WASD move  ·  Mouse look  ·  Space jump  ·  E interact  ·  Walk to exit door to leave"
 	hint.add_theme_font_size_override("font_size", 16)
 	hint.add_theme_color_override("font_color", BlueprintStyle.TEXT_MUTED)
 	hint.add_theme_color_override("font_outline_color", BlueprintStyle.OUTLINE_DARK)

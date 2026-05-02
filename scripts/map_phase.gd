@@ -72,6 +72,17 @@ func _build_ui() -> void:
 	BlueprintStyle.style_button(view_deck_btn)
 	top_bar.add_child(view_deck_btn)
 
+	# Shop is no longer a map node — surface it as a top-bar button so the
+	# player can spend gold any time, not just after a fight via the reward
+	# screen. Routes straight to the shop and back to the map (no act-advance
+	# gate, since pending_reward_completion stays unset).
+	var shop_btn := Button.new()
+	shop_btn.text = "Go to Shop"
+	shop_btn.custom_minimum_size = Vector2(140, 36)
+	BlueprintStyle.style_button(shop_btn, BlueprintStyle.ACCENT_GOLD)
+	shop_btn.pressed.connect(_on_go_to_shop)
+	top_bar.add_child(shop_btn)
+
 	# Dev: toggle free travel — every node becomes clickable regardless of the
 	# normal "must be a neighbor" rule.
 	var dev_btn := Button.new()
@@ -254,6 +265,10 @@ func _is_reachable(pos: Vector2i) -> bool:
 
 func _on_node_pressed(pos: Vector2i) -> void:
 	GameState.enter_map_node(pos)
+
+
+func _on_go_to_shop() -> void:
+	GameState.start_shop_phase()
 
 
 func _ensure_tooltip() -> void:

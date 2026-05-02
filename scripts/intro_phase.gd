@@ -20,11 +20,7 @@ func _full_rect(c: Control) -> void:
 
 
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.04, 0.05, 0.10, 1.0)
-	_full_rect(bg)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	add_child(BlueprintStyle.make_screen_bg())
 
 	var center := CenterContainer.new()
 	_full_rect(center)
@@ -35,19 +31,29 @@ func _build_ui() -> void:
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	center.add_child(vbox)
 
+	# Brand title in warm gold so it pops off the blueprint paper. Big outline
+	# keeps it readable against the grid lines.
 	var title := Label.new()
 	title.text = "Archideck"
 	title.add_theme_font_size_override("font_size", 96)
-	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
-	title.add_theme_color_override("font_outline_color", Color(0.05, 0.04, 0.10))
+	title.add_theme_color_override("font_color", BlueprintStyle.ACCENT_GOLD)
+	title.add_theme_color_override("font_outline_color", BlueprintStyle.OUTLINE_DARK)
 	title.add_theme_constant_override("outline_size", 8)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
+
+	var tagline := Label.new()
+	tagline.text = "Deckbuilding roguelike — drafted, drawn, drilled."
+	tagline.add_theme_font_size_override("font_size", 16)
+	BlueprintStyle.style_label(tagline, BlueprintStyle.TEXT_MUTED)
+	tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(tagline)
 
 	var begin_btn := Button.new()
 	begin_btn.text = "Begin Run"
 	begin_btn.custom_minimum_size = Vector2(280, 60)
 	begin_btn.add_theme_font_size_override("font_size", 26)
+	BlueprintStyle.style_button(begin_btn, BlueprintStyle.ACCENT)
 	begin_btn.pressed.connect(_on_begin)
 	vbox.add_child(begin_btn)
 

@@ -3,10 +3,10 @@ extends Control
 const PLAYER_STATS_HUD_SCRIPT := preload("res://scripts/player_stats_hud.gd")
 
 const RARITY_COLORS: Array[Color] = [
-	Color(0.78, 0.82, 0.92),  # NORMAL
-	Color(0.55, 0.95, 0.55),  # UNCOMMON
-	Color(0.45, 0.70, 1.00),  # RARE
-	Color(0.95, 0.55, 1.00),  # ULTRA_RARE
+	BlueprintStyle.RARITY_NORMAL,
+	BlueprintStyle.RARITY_UNCOMMON,
+	BlueprintStyle.RARITY_RARE,
+	BlueprintStyle.RARITY_ULTRA,
 ]
 
 var _options: Array[PassiveData] = []
@@ -33,11 +33,7 @@ func _full_rect(c: Control) -> void:
 
 
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.10, 0.06, 0.14, 1.0)
-	_full_rect(bg)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	add_child(BlueprintStyle.make_screen_bg())
 
 	var hud := HBoxContainer.new()
 	hud.set_script(PLAYER_STATS_HUD_SCRIPT)
@@ -59,14 +55,14 @@ func _build_ui() -> void:
 	var title := Label.new()
 	title.text = "Choose a Passive"
 	title.add_theme_font_size_override("font_size", 36)
-	title.add_theme_color_override("font_color", Color(0.85, 0.55, 1.0))
+	BlueprintStyle.style_label(title, BlueprintStyle.NODE_PASSIVE, true)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
 	var subtitle := Label.new()
 	subtitle.text = "Permanent for the rest of this run."
 	subtitle.add_theme_font_size_override("font_size", 14)
-	subtitle.add_theme_color_override("font_color", Color(0.78, 0.82, 0.92))
+	BlueprintStyle.style_label(subtitle, BlueprintStyle.TEXT_MUTED)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(subtitle)
 
@@ -79,6 +75,7 @@ func _build_ui() -> void:
 		var empty := Label.new()
 		empty.text = "No passives available."
 		empty.add_theme_font_size_override("font_size", 18)
+		BlueprintStyle.style_label(empty, BlueprintStyle.TEXT_MUTED)
 		row.add_child(empty)
 
 	for p in _options:
@@ -87,19 +84,16 @@ func _build_ui() -> void:
 	var skip_btn := Button.new()
 	skip_btn.text = "Skip"
 	skip_btn.custom_minimum_size = Vector2(180, 44)
+	BlueprintStyle.style_button(skip_btn)
 	skip_btn.pressed.connect(_on_skip)
 	vbox.add_child(skip_btn)
 
 
 func _make_passive_card(p: PassiveData) -> Control:
+	var rarity_color: Color = RARITY_COLORS[clampi(p.rarity, 0, RARITY_COLORS.size() - 1)]
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(220, 280)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.13, 0.10, 0.18, 1)
-	sb.set_corner_radius_all(8)
-	sb.set_border_width_all(2)
-	sb.border_color = RARITY_COLORS[clampi(p.rarity, 0, RARITY_COLORS.size() - 1)]
-	panel.add_theme_stylebox_override("panel", sb)
+	BlueprintStyle.style_panel(panel, BlueprintStyle.PANEL, rarity_color)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 14)
@@ -115,19 +109,21 @@ func _make_passive_card(p: PassiveData) -> Control:
 	var name_lbl := Label.new()
 	name_lbl.text = p.display_name
 	name_lbl.add_theme_font_size_override("font_size", 18)
-	name_lbl.add_theme_color_override("font_color", RARITY_COLORS[clampi(p.rarity, 0, RARITY_COLORS.size() - 1)])
+	BlueprintStyle.style_label(name_lbl, rarity_color)
 	col.add_child(name_lbl)
 
 	var desc_lbl := Label.new()
 	desc_lbl.text = p.description
 	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc_lbl.add_theme_font_size_override("font_size", 14)
+	BlueprintStyle.style_label(desc_lbl, BlueprintStyle.TEXT_MUTED)
 	desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(desc_lbl)
 
 	var btn := Button.new()
 	btn.text = "Take"
 	btn.custom_minimum_size = Vector2(180, 36)
+	BlueprintStyle.style_button(btn, rarity_color)
 	btn.pressed.connect(_on_take.bind(p))
 	col.add_child(btn)
 

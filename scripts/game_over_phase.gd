@@ -21,11 +21,7 @@ func _full_rect(c: Control) -> void:
 
 func _build_ui() -> void:
 	var won: bool = GameState.run_complete
-	var bg := ColorRect.new()
-	bg.color = Color(0.04, 0.05, 0.10, 1.0) if won else Color(0.10, 0.04, 0.05, 1.0)
-	_full_rect(bg)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	add_child(BlueprintStyle.make_screen_bg())
 
 	var center := CenterContainer.new()
 	_full_rect(center)
@@ -36,11 +32,13 @@ func _build_ui() -> void:
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	center.add_child(vbox)
 
+	# Win/loss color is the only place we deviate from the blueprint palette —
+	# success-mint vs danger-coral keeps the result readable at a glance.
 	var title := Label.new()
 	title.text = "RUN COMPLETE" if won else "RUN FAILED"
 	title.add_theme_font_size_override("font_size", 96)
-	title.add_theme_color_override("font_color", Color(0.45, 1.0, 0.55) if won else Color(1.0, 0.45, 0.45))
-	title.add_theme_color_override("font_outline_color", Color(0.05, 0.04, 0.10))
+	title.add_theme_color_override("font_color", BlueprintStyle.SUCCESS if won else BlueprintStyle.DANGER)
+	title.add_theme_color_override("font_outline_color", BlueprintStyle.OUTLINE_DARK)
 	title.add_theme_constant_override("outline_size", 10)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
@@ -50,7 +48,7 @@ func _build_ui() -> void:
 	var deck_count: int = GameState.full_deck().size()
 	summary.text = "Passives: %d   Deck size: %d   Gold: %d" % [passive_count, deck_count, GameState.gold]
 	summary.add_theme_font_size_override("font_size", 20)
-	summary.add_theme_color_override("font_color", Color(0.78, 0.82, 0.92))
+	BlueprintStyle.style_label(summary, BlueprintStyle.TEXT_MUTED)
 	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(summary)
 
@@ -58,6 +56,7 @@ func _build_ui() -> void:
 	btn.text = "Return to Title"
 	btn.custom_minimum_size = Vector2(280, 56)
 	btn.add_theme_font_size_override("font_size", 22)
+	BlueprintStyle.style_button(btn, BlueprintStyle.ACCENT)
 	btn.pressed.connect(_on_return)
 	vbox.add_child(btn)
 
