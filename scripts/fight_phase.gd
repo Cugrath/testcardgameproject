@@ -95,8 +95,8 @@ func _build_extra_ui() -> void:
 
 	_wave_label = Label.new()
 	_wave_label.add_theme_font_size_override("font_size", 56)
-	_wave_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
-	_wave_label.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0))
+	_wave_label.add_theme_color_override("font_color", BlueprintStyle.ACCENT)
+	_wave_label.add_theme_color_override("font_outline_color", BlueprintStyle.OUTLINE_DARK)
 	_wave_label.add_theme_constant_override("outline_size", 12)
 	_wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_wave_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -121,19 +121,12 @@ func _build_extra_ui() -> void:
 	_hp_bar.offset_right = 260.0
 	_hp_bar.offset_bottom = 44.0
 	_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color(0.25, 0.85, 0.35)
-	fill.set_corner_radius_all(2)
-	_hp_bar.add_theme_stylebox_override("fill", fill)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.15, 0.15, 0.15, 0.85)
-	bg.set_corner_radius_all(2)
-	_hp_bar.add_theme_stylebox_override("background", bg)
+	BlueprintStyle.style_progress_bar(_hp_bar, BlueprintStyle.SUCCESS)
 	ui.add_child(_hp_bar)
 
 	_battle_result_label = Label.new()
 	_battle_result_label.add_theme_font_size_override("font_size", 96)
-	_battle_result_label.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0))
+	_battle_result_label.add_theme_color_override("font_outline_color", BlueprintStyle.OUTLINE_DARK)
 	_battle_result_label.add_theme_constant_override("outline_size", 16)
 	_battle_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_battle_result_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

@@ -53,25 +53,26 @@ func _refresh() -> void:
 
 
 func _apply_rarity_style() -> void:
-	var color: Color = _rarity_color(card_data.rarity)
+	# Blueprint card frame: deep blueprint blue body, rarity color picks the
+	# accent border so the four rarities still read at a glance.
+	var color: Color = BlueprintStyle.color_for_rarity(card_data.rarity)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.13, 0.13, 0.16).lerp(color, 0.18)
+	sb.bg_color = BlueprintStyle.PANEL.lerp(color, 0.10)
 	sb.border_color = color
-	sb.border_width_top = 3
-	sb.border_width_bottom = 3
-	sb.border_width_left = 3
-	sb.border_width_right = 3
-	sb.set_corner_radius_all(6)
+	sb.border_width_top = 2
+	sb.border_width_bottom = 2
+	sb.border_width_left = 2
+	sb.border_width_right = 2
+	sb.set_corner_radius_all(2)
 	add_theme_stylebox_override("panel", sb)
-
-
-static func _rarity_color(r: int) -> Color:
-	match r:
-		CardData.Rarity.NORMAL: return Color(0.65, 0.65, 0.7)
-		CardData.Rarity.UNCOMMON: return Color(0.35, 0.85, 0.45)
-		CardData.Rarity.RARE: return Color(0.35, 0.6, 1.0)
-		CardData.Rarity.ULTRA_RARE: return Color(1.0, 0.45, 0.85)
-	return Color(0.65, 0.65, 0.7)
+	if cost_label != null:
+		BlueprintStyle.style_label(cost_label, BlueprintStyle.ACCENT_GOLD)
+	if title_label != null:
+		BlueprintStyle.style_label(title_label, BlueprintStyle.TEXT)
+	if effect_label_node != null:
+		BlueprintStyle.style_label(effect_label_node, color)
+	if desc_label != null:
+		BlueprintStyle.style_label(desc_label, BlueprintStyle.TEXT_MUTED)
 
 
 func _get_drag_data(_at_position: Vector2) -> Variant:
@@ -91,12 +92,15 @@ func _notification(what: int) -> void:
 func _make_drag_preview() -> Control:
 	var preview := PanelContainer.new()
 	preview.custom_minimum_size = size
+	var color: Color = BlueprintStyle.color_for_rarity(card_data.rarity)
+	BlueprintStyle.style_panel(preview, BlueprintStyle.PANEL_HIGH, color)
 	var label := Label.new()
 	label.text = "%s\n($%d)" % [card_data.display_name, card_data.cost]
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.anchor_right = 1.0
 	label.anchor_bottom = 1.0
+	BlueprintStyle.style_label(label, BlueprintStyle.TEXT)
 	preview.add_child(label)
-	preview.modulate = Color(1, 1, 1, 0.85)
+	preview.modulate = Color(1, 1, 1, 0.9)
 	return preview

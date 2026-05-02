@@ -82,41 +82,44 @@ func set_aoe_overlay(active: bool, color: Color = Color(0, 0, 0, 0)) -> void:
 
 
 func _build_styles() -> void:
-	_style_idle = _make_box(Color(0.18, 0.19, 0.24), Color(0.30, 0.32, 0.40))
-	_style_empty_drag = _make_box(Color(0.18, 0.32, 0.22), Color(0.40, 0.75, 0.50))
-	_style_hover = _make_box(Color(0.22, 0.55, 0.30), Color(0.55, 1.0, 0.65))
-	_style_occupied = _make_box(Color(0.24, 0.21, 0.27), Color(0.45, 0.40, 0.55))
-	_style_occupied_drag = _make_box(Color(0.40, 0.20, 0.22), Color(0.85, 0.40, 0.45))
-	_style_void = _make_box(Color(0.04, 0.04, 0.06), Color(0.08, 0.08, 0.10))
-	_style_enemy_spawn = _make_box(Color(0.36, 0.14, 0.16), Color(0.85, 0.30, 0.32))
-	_style_enemy_spawn_drag = _make_box(Color(0.46, 0.20, 0.20), Color(1.0, 0.45, 0.45))
-	_style_player_spawn = _make_box(Color(0.14, 0.34, 0.18), Color(0.30, 0.85, 0.40))
-	_style_player_spawn_drag = _make_box(Color(0.20, 0.46, 0.24), Color(0.50, 1.0, 0.55))
-	_style_bat_spawn = _make_box(Color(0.36, 0.22, 0.10), Color(0.95, 0.65, 0.20))
-	_style_bat_spawn_drag = _make_box(Color(0.46, 0.30, 0.14), Color(1.0, 0.78, 0.30))
-	_style_crawler_spawn = _make_box(Color(0.30, 0.12, 0.34), Color(0.75, 0.30, 0.95))
-	_style_crawler_spawn_drag = _make_box(Color(0.40, 0.18, 0.46), Color(0.95, 0.50, 1.0))
-	_style_shape_valid = _make_box(Color(0.30, 0.55, 0.30), Color(0.55, 1.0, 0.65))
-	_style_shape_invalid = _make_box(Color(0.50, 0.20, 0.22), Color(1.0, 0.45, 0.45))
-	_style_pit = _make_box(Color(0.08, 0.10, 0.18), Color(0.20, 0.30, 0.55))
-	_style_pit_drag = _make_box(Color(0.12, 0.18, 0.28), Color(0.30, 0.45, 0.85))
-	# Slopes and stairs share the idle grey palette so they don't fight visually
-	# with the other coloured cells; height-based brightness modulation in
-	# _refresh_modulate() naturally distinguishes ramps from flat ground. Stairs
-	# get a slightly brighter base than slopes so the two are still telleable
-	# apart at the same height.
-	_style_slope = _make_box(Color(0.22, 0.23, 0.28), Color(0.36, 0.38, 0.46))
-	_style_slope_drag = _make_box(Color(0.22, 0.36, 0.26), Color(0.46, 0.82, 0.56))
-	_style_stair = _make_box(Color(0.26, 0.27, 0.32), Color(0.42, 0.44, 0.52))
-	_style_stair_drag = _make_box(Color(0.26, 0.40, 0.30), Color(0.52, 0.90, 0.62))
+	# Blueprint palette: shallow blueprint-blue cells with thin white borders,
+	# accent hues only on the cells that need to read distinctly (player /
+	# enemy spawn types, drag-state, shape-validity).
+	var idle_bg := Color(0.06, 0.22, 0.42)
+	var idle_border := Color(1, 1, 1, 0.35)
+	_style_idle = _make_box(idle_bg, idle_border)
+	_style_empty_drag = _make_box(Color(0.10, 0.32, 0.55), Color(1, 1, 1, 0.85))
+	_style_hover = _make_box(Color(0.16, 0.45, 0.70), Color(0.65, 0.90, 1.0))
+	_style_occupied = _make_box(Color(0.10, 0.30, 0.52), Color(0.65, 0.90, 1.0, 0.90))
+	_style_occupied_drag = _make_box(Color(0.45, 0.22, 0.22), Color(1.0, 0.55, 0.55))
+	# Void cells fade into the blueprint background — basically invisible.
+	_style_void = _make_box(Color(0.03, 0.13, 0.30, 0.55), Color(0, 0, 0, 0))
+	_style_enemy_spawn = _make_box(Color(0.36, 0.14, 0.16), Color(1.0, 0.55, 0.55))
+	_style_enemy_spawn_drag = _make_box(Color(0.46, 0.20, 0.20), Color(1.0, 0.65, 0.65))
+	_style_player_spawn = _make_box(Color(0.14, 0.36, 0.22), Color(0.55, 1.0, 0.78))
+	_style_player_spawn_drag = _make_box(Color(0.20, 0.46, 0.28), Color(0.65, 1.0, 0.85))
+	_style_bat_spawn = _make_box(Color(0.36, 0.28, 0.10), Color(1.0, 0.92, 0.55))
+	_style_bat_spawn_drag = _make_box(Color(0.46, 0.36, 0.14), Color(1.0, 0.95, 0.65))
+	_style_crawler_spawn = _make_box(Color(0.32, 0.16, 0.34), Color(0.92, 0.72, 1.0))
+	_style_crawler_spawn_drag = _make_box(Color(0.40, 0.20, 0.42), Color(0.95, 0.80, 1.0))
+	_style_shape_valid = _make_box(Color(0.16, 0.45, 0.32), Color(0.65, 1.0, 0.85))
+	_style_shape_invalid = _make_box(Color(0.45, 0.20, 0.22), Color(1.0, 0.55, 0.55))
+	_style_pit = _make_box(Color(0.02, 0.10, 0.24), Color(1, 1, 1, 0.20))
+	_style_pit_drag = _make_box(Color(0.04, 0.16, 0.32), Color(1, 1, 1, 0.45))
+	# Slopes/stairs reuse the idle palette so they don't fight with the spawn
+	# accent cells — height-based brightness modulation distinguishes them.
+	_style_slope = _make_box(Color(0.07, 0.26, 0.46), Color(1, 1, 1, 0.30))
+	_style_slope_drag = _make_box(Color(0.10, 0.34, 0.55), Color(1, 1, 1, 0.55))
+	_style_stair = _make_box(Color(0.09, 0.30, 0.50), Color(1, 1, 1, 0.40))
+	_style_stair_drag = _make_box(Color(0.12, 0.38, 0.60), Color(1, 1, 1, 0.65))
 
 
 func _make_box(bg: Color, border: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = border
-	s.set_border_width_all(2)
-	s.set_corner_radius_all(4)
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(0)
 	return s
 
 

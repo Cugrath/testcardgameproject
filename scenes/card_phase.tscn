@@ -17,7 +17,7 @@ layout_mode = 0
 anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
-color = Color(0.08, 0.08, 0.12, 1)
+color = Color(0.05, 0.20, 0.42, 1)
 
 [node name="Layout" type="VBoxContainer" parent="." unique_id=579206497]
 layout_mode = 0
@@ -63,7 +63,7 @@ layout_mode = 2
 alignment = 1
 
 [node name="Label" type="Label" parent="Layout/PlayZone/Inner" unique_id=373129190]
-modulate = Color(0.6, 0.7, 0.9, 0.8)
+modulate = Color(0.78, 0.86, 0.96, 1)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 text = "Drag cards here to play"

@@ -111,17 +111,18 @@ func _pick_distinct_columns(n: int) -> Array[int]:
 #   floor floors-2    : ALL REST (StS pre-boss recovery)
 #   floor floors-1    : BOSS (set elsewhere)
 #   middle floors     : weighted random with per-floor constraints
+# SHOP is no longer in the map pool — shop access is offered as a button on the
+# reward screen after every fight instead. The NodeType.SHOP enum entry stays
+# for save/numbering stability, but no map ever generates it.
 const ENTRY_TYPES: Array[int] = [
 	int(NodeType.REST),
-	int(NodeType.SHOP),
 	int(NodeType.UPGRADE),
 	int(NodeType.PASSIVE),
 ]
 const MIDDLE_WEIGHTS: Dictionary = {
-	int(NodeType.FIGHT): 45,
+	int(NodeType.FIGHT): 51,  # absorbs the 6 weight that used to go to SHOP
 	int(NodeType.ELITE): 10,
 	int(NodeType.REST): 8,
-	int(NodeType.SHOP): 6,
 	int(NodeType.UPGRADE): 16,
 	int(NodeType.PASSIVE): 15,
 }
@@ -150,14 +151,14 @@ func _assign_types(entry_cols: Array[int]) -> void:
 			if pos.y == floors - 2:
 				nodes[pos] = NodeType.REST
 
-	# Middle floors (2 .. floors-3): weighted random, no two rest/shop in a row.
+	# Middle floors (2 .. floors-3): weighted random with constraints.
 	if floors > 4:
 		for pos in nodes.keys():
 			if pos.y < 2 or pos.y > floors - 3:
 				continue
 			var t: int = _weighted_pick_middle()
-			# No-double-rest / no-double-shop check via edges from previous floor.
-			if t == int(NodeType.REST) or t == int(NodeType.SHOP):
+			# No back-to-back rest stops via predecessor check.
+			if t == int(NodeType.REST):
 				if _has_predecessor_of_type(pos, t):
 					t = int(NodeType.FIGHT)
 			# No elites on floor 2 (give the player a ramp before the first elite).

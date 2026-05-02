@@ -61,11 +61,11 @@ const PASSIVE_PATHS: Array[String] = [
 
 # Per-enemy gold rewards (kill bonuses on top of the per-fight base).
 const GOLD_PER_FIGHT_BASE: int = 10
-const GOLD_PER_TURRET: int = 10
-const GOLD_PER_BAT: int = 5
-const GOLD_PER_CRAWLER: int = 12
-const GOLD_PER_ELITE: int = 30
-const GOLD_PER_BOSS: int = 100
+const GOLD_PER_TURRET: int = 30
+const GOLD_PER_BAT: int = 15
+const GOLD_PER_CRAWLER: int = 36
+const GOLD_PER_ELITE: int = 90
+const GOLD_PER_BOSS: int = 300
 const GOLD_ELITE_FIGHT_MULT: float = 2.0  # extra on top of per-kill bonuses
 const GOLD_BOSS_FIGHT_BASE: int = 100
 
@@ -75,6 +75,13 @@ const PASSIVE_PRICES: Array[int] = [80, 130, 200, 280]
 const REMOVE_CARD_PRICE: int = 75
 const SHOP_HEAL_PRICE: int = 50
 const SHOP_HEAL_AMOUNT: int = 30
+
+# Reward-screen pricing. Each card's discount is rolled independently from
+# REWARD_DISCOUNT_RATES so a single reward can show e.g. 25% / 50% / 75% off
+# different cards. Removal at the reward screen is cheaper than the shop
+# (which is REMOVE_CARD_PRICE = 75) because the shop is the "premium" venue.
+const REWARD_DISCOUNT_RATES: Array[float] = [0.25, 0.33, 0.50, 0.75]
+const REWARD_REMOVE_PRICE: int = 50
 
 const ROOM_PATHS: Array[String] = [
 	"res://resources/rooms/square.tres",
@@ -170,6 +177,18 @@ var current_bat_spawns: Array[Vector2i] = []
 var current_crawler_spawns: Array[Vector2i] = []
 var current_waves: Array = []
 var current_reward_options: Array[CardData] = []
+# Parallel to current_reward_options. Each entry is a discount fraction (0.25,
+# 0.33, 0.50, or 0.75) rolled at start_reward_phase. UI displays base price
+# strikethrough + discounted price in green; buy_reward_card spends the
+# discounted amount.
+var current_reward_discounts: Array[float] = []
+# Per-offer "sold this reward" flags so the reward UI can grey out bought
+# cards without removing them from the visible list. Cleared each reward.
+var current_reward_sold: Array[bool] = []
+# Set by enter_shop_from_reward so complete_side_phase routes back through
+# complete_reward_phase (which advances act for boss fights) instead of
+# straight to the map.
+var pending_reward_completion: bool = false
 
 var player_hp: int = 100
 var player_max_hp: int = 100
@@ -213,14 +232,18 @@ func start_intro_phase() -> void:
 func begin_run() -> void:
 	run_active = true
 	run_complete = false
-	# Card-play economy starts at $100. Gold is the only currency now — buying
+	# Card-play economy starts at $200. Gold is the only currency now — buying
 	# in shops, paying card-play costs, and reward bonuses all flow through it.
-	gold = 100
+	gold = 200
 	passives_owned.clear()
 	queued_modifiers.clear()
 	play_history.clear()
 	hand.clear()
 	draw_pile.clear()
+	current_reward_options.clear()
+	current_reward_discounts.clear()
+	current_reward_sold.clear()
+	pending_reward_completion = false
 	discard_pile.clear()
 	is_elite_fight = false
 	is_boss_fight = false
@@ -367,10 +390,17 @@ func start_shop_phase() -> void:
 	phase_changed.emit(current_phase)
 
 
-# Side-screens (passive/rest/shop/upgrade) all return to the map afterward.
+# Side-screens (passive/rest/shop/upgrade) normally return to the map. The
+# one exception is the shop-from-reward flow: enter_shop_from_reward sets
+# pending_reward_completion, and on shop exit we hand back to
+# complete_reward_phase (which advances act for boss fights, or routes to map
+# for everyone else). Removes the need to special-case act advancement here.
 func complete_side_phase() -> void:
-	# Clear the pending node type so map view can re-enable selection.
 	pending_node_type = -1
+	if pending_reward_completion:
+		pending_reward_completion = false
+		complete_reward_phase()
+		return
 	start_map_phase()
 
 
@@ -612,11 +642,69 @@ func end_fight_phase() -> void:
 func start_reward_phase() -> void:
 	current_phase = Phase.REWARD
 	current_reward_options = roll_reward_options(REWARD_OPTION_COUNT)
+	# Roll a fresh discount per card. Equal-weighted across the 4 rates so a
+	# reward roll can show e.g. 25% / 50% / 75% on three different cards.
+	current_reward_discounts.clear()
+	current_reward_sold.clear()
+	for _c in current_reward_options:
+		current_reward_discounts.append(REWARD_DISCOUNT_RATES[randi() % REWARD_DISCOUNT_RATES.size()])
+		current_reward_sold.append(false)
 	phase_changed.emit(current_phase)
+
+
+func reward_card_base_price(idx: int) -> int:
+	if idx < 0 or idx >= current_reward_options.size():
+		return 0
+	var card: CardData = current_reward_options[idx]
+	return CARD_PRICES[clampi(card.rarity, 0, CARD_PRICES.size() - 1)]
+
+
+func reward_card_discount(idx: int) -> float:
+	if idx < 0 or idx >= current_reward_discounts.size():
+		return 0.0
+	return current_reward_discounts[idx]
+
+
+func reward_card_price(idx: int) -> int:
+	# Discounted price the player actually pays. Rounded to int; we floor via
+	# round() so a 25% discount on $50 lands on $38 instead of $37.5 → int($37).
+	var base: int = reward_card_base_price(idx)
+	var discount: float = reward_card_discount(idx)
+	return int(round(float(base) * (1.0 - discount)))
+
+
+func reward_card_sold(idx: int) -> bool:
+	if idx < 0 or idx >= current_reward_sold.size():
+		return false
+	return current_reward_sold[idx]
+
+
+func buy_reward_card(idx: int) -> bool:
+	if idx < 0 or idx >= current_reward_options.size():
+		return false
+	if current_reward_sold[idx]:
+		return false
+	var price: int = reward_card_price(idx)
+	if not spend_gold(price):
+		return false
+	add_card(current_reward_options[idx])
+	current_reward_sold[idx] = true
+	return true
+
+
+# Reward-screen "Go to Shop" button hands off to the regular shop scene but
+# arms a flag so complete_side_phase (the shop's exit path) routes back through
+# complete_reward_phase. That preserves the boss → advance_act behavior and
+# clears reward state once, in one place.
+func enter_shop_from_reward() -> void:
+	pending_reward_completion = true
+	start_shop_phase()
 
 
 func complete_reward_phase() -> void:
 	current_reward_options.clear()
+	current_reward_discounts.clear()
+	current_reward_sold.clear()
 	# Boss reward → advance to the next act (or end run if final act).
 	if is_boss_fight:
 		advance_act()
@@ -738,8 +826,10 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 	if idx < 0 or idx >= hand.size():
 		return false
 	var card: CardData = hand[idx]
-	# Cards cost dollars (paid from gold). On play, the card moves from hand to
-	# discard pile so the player can't replay the same card without redrawing.
+	# Cards cost dollars (paid from gold). The card stays in hand after play so
+	# the player can replay the same card multiple times in one card phase as
+	# long as they can afford the cost each time. The whole hand is discarded
+	# and a fresh draw happens at the start of the NEXT card phase.
 	if card.cost > gold:
 		return false
 
@@ -747,11 +837,8 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 	# effect_amount is the dollar amount gained. Net change = effect_amount - cost.
 	if card.effect_type == CardData.EffectType.ENERGY_BOOST:
 		gold = gold - card.cost + int(card.effect_amount)
-		hand.remove_at(idx)
-		discard_pile.append(card)
 		play_history.append({
 			"card": card,
-			"hand_index": idx,
 			"gold_refund": card.cost - int(card.effect_amount),
 			"queue_pop": false,
 			"wave_index": selected_wave_index,
@@ -793,12 +880,9 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 		"is_upgraded": card.is_upgraded,
 		"wave_index": selected_wave_index,
 	})
-	# Move card from hand to discard. Undo restores it via play_history.
-	hand.remove_at(idx)
-	discard_pile.append(card)
+	# Card stays in hand — undo just refunds gold + pops the queued modifier.
 	play_history.append({
 		"card": card,
-		"hand_index": idx,
 		"gold_refund": card.cost,
 		"queue_pop": true,
 		"wave_index": selected_wave_index,
@@ -853,14 +937,7 @@ func undo_last_card() -> bool:
 	var queue_pop: bool = bool(entry["queue_pop"])
 	if queue_pop and not queued_modifiers.is_empty():
 		queued_modifiers.pop_back()
-	# Pop the card off discard and reinsert at its original hand position.
-	# Discard's last entry is the card we just played (LIFO matches play_history).
-	var card: CardData = entry.get("card", null)
-	if card != null and not discard_pile.is_empty() and discard_pile[discard_pile.size() - 1] == card:
-		discard_pile.pop_back()
-		var hand_index: int = int(entry.get("hand_index", hand.size()))
-		hand_index = clampi(hand_index, 0, hand.size())
-		hand.insert(hand_index, card)
+	# Card was never removed from hand — only gold + queue need to roll back.
 	gold += gold_refund
 	gold_changed.emit()
 	queue_changed.emit()

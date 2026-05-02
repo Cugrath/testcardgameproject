@@ -47,6 +47,7 @@ func _ready() -> void:
 	start_fight_button.pressed.connect(_on_start_fight_pressed)
 
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_apply_blueprint_chrome()
 	_build_player_stats_hud()
 	_build_view_deck_button()
 	_build_deck_viewer()
@@ -60,6 +61,36 @@ func _ready() -> void:
 	_refresh_status()
 	_refresh_queue_view()
 	_refresh_undo_button()
+
+
+func _apply_blueprint_chrome() -> void:
+	# Swap the scene's flat background for a grid-shaded blueprint, restyle
+	# the top-bar labels, hand panel, play zone, and start-fight button so the
+	# whole card-phase canvas reads as one blueprint.
+	var existing_bg := get_node_or_null("Background")
+	if existing_bg is ColorRect:
+		var shader := load(BlueprintStyle.GRID_SHADER_PATH) as Shader
+		if shader != null:
+			var mat := ShaderMaterial.new()
+			mat.shader = shader
+			(existing_bg as ColorRect).material = mat
+	BlueprintStyle.style_label(energy_label, BlueprintStyle.ACCENT_GOLD, true)
+	BlueprintStyle.style_label(deck_label, BlueprintStyle.TEXT, true)
+	BlueprintStyle.style_label(discard_label, BlueprintStyle.TEXT_MUTED, true)
+	BlueprintStyle.style_label(queue_label, BlueprintStyle.ACCENT, true)
+	if room_label != null:
+		BlueprintStyle.style_label(room_label, BlueprintStyle.TEXT_MUTED)
+	var play_zone := get_node_or_null("Layout/PlayZone")
+	if play_zone is PanelContainer:
+		BlueprintStyle.style_panel(play_zone, BlueprintStyle.PANEL_LOW, BlueprintStyle.BORDER_DIM)
+	var preview_panel := get_node_or_null("Layout/PlayZone/Inner/PreviewAspect/PreviewPanel")
+	if preview_panel is PanelContainer:
+		BlueprintStyle.style_panel(preview_panel, BlueprintStyle.BG_DEEP, BlueprintStyle.BORDER_DIM)
+	var hand_panel := get_node_or_null("Layout/HandPanel")
+	if hand_panel is PanelContainer:
+		BlueprintStyle.style_panel(hand_panel, BlueprintStyle.PANEL_LOW, BlueprintStyle.BORDER_DIM)
+	if start_fight_button != null:
+		BlueprintStyle.style_button(start_fight_button, BlueprintStyle.ACCENT)
 
 
 func _build_player_stats_hud() -> void:
@@ -360,7 +391,7 @@ func _build_dev_button() -> void:
 	_dev_button = Button.new()
 	_dev_button.text = "Dev"
 	_dev_button.custom_minimum_size = Vector2(100, 48)
-	_dev_button.add_theme_color_override("font_color", Color(1.0, 0.55, 0.95))
+	BlueprintStyle.style_button(_dev_button, BlueprintStyle.NODE_PASSIVE)
 	bottom_bar.add_child(_dev_button)
 	bottom_bar.move_child(_dev_button, 0)
 	_dev_button.pressed.connect(_open_dev_panel)
@@ -376,7 +407,7 @@ func _build_dev_panel() -> void:
 	add_child(_dev_panel)
 
 	var backdrop := ColorRect.new()
-	backdrop.color = Color(0, 0, 0, 0.75)
+	backdrop.color = Color(0.02, 0.08, 0.20, 0.85)
 	backdrop.anchor_right = 1.0
 	backdrop.anchor_bottom = 1.0
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -391,6 +422,7 @@ func _build_dev_panel() -> void:
 
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(1100, 720)
+	BlueprintStyle.style_panel(panel)
 	center.add_child(panel)
 
 	var margin := MarginContainer.new()
@@ -411,12 +443,14 @@ func _build_dev_panel() -> void:
 	var title := Label.new()
 	title.text = "Dev — Add Any Card"
 	title.add_theme_font_size_override("font_size", 24)
+	BlueprintStyle.style_label(title, BlueprintStyle.TEXT)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 
 	var close_btn := Button.new()
 	close_btn.text = "Close"
 	close_btn.custom_minimum_size = Vector2(120, 36)
+	BlueprintStyle.style_button(close_btn)
 	close_btn.pressed.connect(_close_dev_panel)
 	header.add_child(close_btn)
 
@@ -477,11 +511,13 @@ func _populate_dev_panel() -> void:
 		var deck_btn := Button.new()
 		deck_btn.text = "+ Deck"
 		deck_btn.custom_minimum_size = Vector2(140, 28)
+		BlueprintStyle.style_button(deck_btn)
 		deck_btn.pressed.connect(_dev_add_to_deck.bind(card))
 		col.add_child(deck_btn)
 		var hand_btn := Button.new()
 		hand_btn.text = "+ Hand"
 		hand_btn.custom_minimum_size = Vector2(140, 28)
+		BlueprintStyle.style_button(hand_btn)
 		hand_btn.pressed.connect(_dev_add_to_hand.bind(card))
 		col.add_child(hand_btn)
 
@@ -502,6 +538,7 @@ func _build_undo_button() -> void:
 	_undo_button = Button.new()
 	_undo_button.text = "Undo"
 	_undo_button.custom_minimum_size = Vector2(120, 48)
+	BlueprintStyle.style_button(_undo_button, BlueprintStyle.DANGER)
 	_undo_button.pressed.connect(_on_undo_pressed)
 	bottom_bar.add_child(_undo_button)
 	# Sit immediately to the left of "Start Fight ->" rather than after it.
@@ -549,6 +586,7 @@ func _refresh_wave_tabs() -> void:
 		btn.toggle_mode = true
 		btn.button_pressed = (i == GameState.selected_wave_index)
 		btn.custom_minimum_size = Vector2(110, 36)
+		BlueprintStyle.style_toggle_button(btn)
 		btn.pressed.connect(_on_wave_tab_pressed.bind(i))
 		_wave_tabs.add_child(btn)
 		_wave_tab_buttons.append(btn)
@@ -574,6 +612,7 @@ func _build_view_deck_button() -> void:
 	_view_deck_button = Button.new()
 	_view_deck_button.text = "View Deck"
 	_view_deck_button.custom_minimum_size = Vector2(160, 48)
+	BlueprintStyle.style_button(_view_deck_button)
 	bottom_bar.add_child(_view_deck_button)
 	bottom_bar.move_child(_view_deck_button, 0)
 	_view_deck_button.pressed.connect(_open_deck_viewer)
@@ -589,7 +628,7 @@ func _build_deck_viewer() -> void:
 	add_child(_deck_viewer)
 
 	var backdrop := ColorRect.new()
-	backdrop.color = Color(0, 0, 0, 0.75)
+	backdrop.color = Color(0.02, 0.08, 0.20, 0.85)
 	backdrop.anchor_right = 1.0
 	backdrop.anchor_bottom = 1.0
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -604,6 +643,7 @@ func _build_deck_viewer() -> void:
 
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(960, 640)
+	BlueprintStyle.style_panel(panel)
 	center.add_child(panel)
 
 	var margin := MarginContainer.new()
@@ -624,12 +664,14 @@ func _build_deck_viewer() -> void:
 	_deck_title = Label.new()
 	_deck_title.text = "Deck"
 	_deck_title.add_theme_font_size_override("font_size", 24)
+	BlueprintStyle.style_label(_deck_title, BlueprintStyle.TEXT)
 	_deck_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_deck_title)
 
 	var close_btn := Button.new()
 	close_btn.text = "Close"
 	close_btn.custom_minimum_size = Vector2(120, 36)
+	BlueprintStyle.style_button(close_btn)
 	close_btn.pressed.connect(_close_deck_viewer)
 	header.add_child(close_btn)
 

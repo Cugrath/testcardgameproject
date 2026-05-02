@@ -10,17 +10,9 @@ const COLUMN_SPACING_X: float = 120.0
 const MAP_TOP_PADDING: float = 60.0
 const MAP_BOTTOM_PADDING: float = 60.0
 
-const COLOR_FIGHT := Color(0.85, 0.30, 0.30)
-const COLOR_ELITE := Color(1.00, 0.55, 0.20)
-const COLOR_REST := Color(0.40, 0.85, 0.45)
-const COLOR_SHOP := Color(0.95, 0.85, 0.30)
-const COLOR_UPGRADE := Color(0.50, 0.75, 1.00)
-const COLOR_PASSIVE := Color(0.85, 0.55, 1.00)
-const COLOR_BOSS := Color(0.90, 0.20, 0.55)
-const COLOR_LOCKED := Color(0.30, 0.32, 0.40, 0.85)
-const COLOR_VISITED := Color(0.45, 0.50, 0.60, 0.85)
-const COLOR_LINE := Color(0.45, 0.50, 0.60, 0.6)
-const COLOR_LINE_REACHABLE := Color(1.0, 0.95, 0.5, 0.9)
+const COLOR_LOCKED := Color(0.30, 0.45, 0.65, 0.75)
+const COLOR_LINE := Color(1, 1, 1, 0.30)
+const COLOR_LINE_REACHABLE := Color(0.65, 0.90, 1.0, 0.95)
 
 var _map_canvas: Control
 var _node_buttons: Dictionary = {}  # Vector2i -> Button
@@ -48,10 +40,7 @@ func _full_rect(c: Control) -> void:
 
 
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.06, 0.07, 0.12, 1.0)
-	_full_rect(bg)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := BlueprintStyle.make_screen_bg()
 	add_child(bg)
 
 	var top_bar := HBoxContainer.new()
@@ -72,7 +61,7 @@ func _build_ui() -> void:
 
 	_passives_label = Label.new()
 	_passives_label.add_theme_font_size_override("font_size", 14)
-	_passives_label.add_theme_color_override("font_color", Color(0.85, 0.55, 1.0))
+	BlueprintStyle.style_label(_passives_label, BlueprintStyle.NODE_PASSIVE)
 	top_bar.add_child(_passives_label)
 	_refresh_passives_label()
 
@@ -80,6 +69,7 @@ func _build_ui() -> void:
 	view_deck_btn.text = "View Deck"
 	view_deck_btn.custom_minimum_size = Vector2(140, 36)
 	view_deck_btn.pressed.connect(_open_deck_viewer)
+	BlueprintStyle.style_button(view_deck_btn)
 	top_bar.add_child(view_deck_btn)
 
 	# Dev: toggle free travel — every node becomes clickable regardless of the
@@ -89,22 +79,20 @@ func _build_ui() -> void:
 	dev_btn.button_pressed = GameState.dev_free_travel
 	dev_btn.text = "Dev: Free Travel"
 	dev_btn.custom_minimum_size = Vector2(160, 36)
-	dev_btn.add_theme_color_override("font_color", Color(1.0, 0.55, 0.85))
+	BlueprintStyle.style_toggle_button(dev_btn)
 	dev_btn.toggled.connect(_on_dev_free_travel_toggled)
 	top_bar.add_child(dev_btn)
 
 	var act_label := Label.new()
 	act_label.text = "Act %d / %d" % [GameState.current_act, GameState.MAX_ACTS]
 	act_label.add_theme_font_size_override("font_size", 18)
-	act_label.add_theme_color_override("font_color", Color(0.85, 0.85, 0.95))
-	act_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	act_label.add_theme_constant_override("outline_size", 4)
+	BlueprintStyle.style_label(act_label, BlueprintStyle.TEXT, true)
 	top_bar.add_child(act_label)
 
 	var legend := Label.new()
-	legend.text = "Red=Fight  Orange=Elite  Pink=Boss  Green=Rest  Yellow=Shop  Blue=Upgrade  Purple=Passive"
+	legend.text = "F Fight   E Elite   B Boss   R Rest   U Upgrade   P Passive"
 	legend.add_theme_font_size_override("font_size", 12)
-	legend.add_theme_color_override("font_color", Color(0.55, 0.62, 0.74))
+	BlueprintStyle.style_label(legend, BlueprintStyle.TEXT_FAINT)
 	legend.anchor_left = 0.0
 	legend.anchor_top = 1.0
 	legend.anchor_right = 1.0
@@ -197,57 +185,49 @@ func _style_node_button(btn: Button, pos: Vector2i) -> void:
 	var t: int = rmap.type_at(pos)
 	var visited: bool = pos == GameState.current_node
 	var reachable: bool = _is_reachable(pos)
-	# Letter + border carry the legend color (bright); background stays a
-	# dark neutral so the letter has high contrast and reads cleanly.
-	var type_color: Color = _color_for_type(t)
-	var letter_color: Color = type_color
+	# Blueprint nodes: deep-blue circles with a thin colored border per type.
+	# Letter is white so it stays the dominant visual; the rim hue carries the
+	# type identity. Keeps the technical-drawing feel.
+	var type_color: Color = BlueprintStyle.color_for_node_type(t)
+	var letter_color: Color = BlueprintStyle.TEXT
 	var border_color: Color = type_color
-	var bg_color: Color = Color(0.10, 0.11, 0.16)
+	var bg_color: Color = BlueprintStyle.PANEL
+	var border_width: int = 2
 	if visited:
-		bg_color = Color(0.18, 0.20, 0.26)
-		letter_color = type_color.lerp(Color(0.6, 0.6, 0.7), 0.5)
-		border_color = Color(1, 1, 1, 0.85)
+		bg_color = BlueprintStyle.PANEL_HIGH
+		letter_color = BlueprintStyle.ACCENT
+		border_color = Color(1, 1, 1, 0.95)
+		border_width = 3
 	elif not reachable:
-		bg_color = Color(0.08, 0.09, 0.13)
-		# Keep most of the type color so locked nodes still read by hue.
-		letter_color = type_color.lerp(Color(0.55, 0.58, 0.65), 0.20)
-		border_color = type_color.darkened(0.20)
+		bg_color = BlueprintStyle.BG_DEEP
+		letter_color = BlueprintStyle.TEXT_FAINT
+		border_color = type_color.darkened(0.40)
+		border_width = 1
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg_color
 	sb.set_corner_radius_all(int(NODE_RADIUS))
-	sb.set_border_width_all(3)
+	sb.set_border_width_all(border_width)
 	sb.border_color = border_color
 	btn.add_theme_stylebox_override("normal", sb)
 	var hov := sb.duplicate() as StyleBoxFlat
-	hov.border_color = type_color.lightened(0.25)
-	hov.bg_color = bg_color.lightened(0.10)
+	hov.border_color = Color(1, 1, 1)
+	hov.bg_color = BlueprintStyle.PANEL_HIGH
+	hov.set_border_width_all(3)
 	btn.add_theme_stylebox_override("hover", hov)
 	var press := sb.duplicate() as StyleBoxFlat
-	press.bg_color = bg_color.darkened(0.10)
+	press.bg_color = BlueprintStyle.PANEL_LOW
 	btn.add_theme_stylebox_override("pressed", press)
 	var dis := sb.duplicate() as StyleBoxFlat
 	btn.add_theme_stylebox_override("disabled", dis)
 	btn.text = _glyph_for_type(t)
 	btn.add_theme_font_size_override("font_size", 24)
 	btn.add_theme_color_override("font_color", letter_color)
-	btn.add_theme_color_override("font_hover_color", letter_color.lightened(0.15))
-	btn.add_theme_color_override("font_pressed_color", letter_color.darkened(0.10))
+	btn.add_theme_color_override("font_hover_color", BlueprintStyle.BORDER)
+	btn.add_theme_color_override("font_pressed_color", BlueprintStyle.ACCENT)
 	btn.add_theme_color_override("font_disabled_color", letter_color)
-	btn.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	btn.add_theme_constant_override("outline_size", 6)
+	btn.add_theme_color_override("font_outline_color", BlueprintStyle.OUTLINE_DARK)
+	btn.add_theme_constant_override("outline_size", 4)
 	btn.disabled = not reachable
-
-
-func _color_for_type(t: int) -> Color:
-	match t:
-		RunMap.NodeType.FIGHT: return COLOR_FIGHT
-		RunMap.NodeType.ELITE: return COLOR_ELITE
-		RunMap.NodeType.REST: return COLOR_REST
-		RunMap.NodeType.SHOP: return COLOR_SHOP
-		RunMap.NodeType.UPGRADE: return COLOR_UPGRADE
-		RunMap.NodeType.PASSIVE: return COLOR_PASSIVE
-		RunMap.NodeType.BOSS: return COLOR_BOSS
-	return COLOR_LOCKED
 
 
 func _glyph_for_type(t: int) -> String:
@@ -281,9 +261,7 @@ func _ensure_tooltip() -> void:
 		return
 	_hover_tooltip = Label.new()
 	_hover_tooltip.add_theme_font_size_override("font_size", 16)
-	_hover_tooltip.add_theme_color_override("font_color", Color(1, 1, 1))
-	_hover_tooltip.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	_hover_tooltip.add_theme_constant_override("outline_size", 6)
+	BlueprintStyle.style_label(_hover_tooltip, BlueprintStyle.TEXT, true)
 	_hover_tooltip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hover_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hover_tooltip.visible = false
@@ -346,7 +324,7 @@ func _open_deck_viewer() -> void:
 	add_child(overlay)
 	var backdrop := ColorRect.new()
 	_full_rect(backdrop)
-	backdrop.color = Color(0, 0, 0, 0.78)
+	backdrop.color = Color(0.02, 0.08, 0.20, 0.85)
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.add_child(backdrop)
 	var panel := PanelContainer.new()
@@ -357,6 +335,7 @@ func _open_deck_viewer() -> void:
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	panel.custom_minimum_size = Vector2(960, 640)
+	BlueprintStyle.style_panel(panel)
 	overlay.add_child(panel)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 20)
@@ -374,11 +353,13 @@ func _open_deck_viewer() -> void:
 	var deck_size: int = GameState.full_deck().size()
 	title.text = "Deck (%d cards)" % deck_size
 	title.add_theme_font_size_override("font_size", 22)
+	BlueprintStyle.style_label(title, BlueprintStyle.TEXT)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 	var close_btn := Button.new()
 	close_btn.text = "Close"
 	close_btn.custom_minimum_size = Vector2(120, 36)
+	BlueprintStyle.style_button(close_btn)
 	close_btn.pressed.connect(overlay.queue_free)
 	header.add_child(close_btn)
 	var scroll := ScrollContainer.new()

@@ -561,6 +561,13 @@ func _try_step_up() -> void:
 	var result = space.intersect_ray(down_query)
 	if result == null or not result.has("position"):
 		return
+	# Reject character bodies: hitting another crawler/player/bat would teleport
+	# us onto its head, gravity drops us, repeat — that's the visible twitch when
+	# crawlers cluster, since each pair is on collision_layer=1 and `is_on_wall()`
+	# fires against neighbors. Step-up must land on static world geometry.
+	var collider = result.get("collider")
+	if collider is CharacterBody3D:
+		return
 	var new_y: float = result.position.y
 	if new_y > global_position.y + 0.05 and new_y - global_position.y <= STEP_UP_MAX:
 		global_position.y = new_y + 0.02
