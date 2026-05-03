@@ -26,7 +26,7 @@ const SWATCH_NAMES := {
 const SWATCH_DESCRIPTIONS := {
 	CardData.PaintColor.PURPLE: "Slows + damages painted enemies (2 dmg/sec).",
 	CardData.PaintColor.GOLD:   "Painted enemies drop double gold on death.",
-	CardData.PaintColor.RED:    "Feng Shui: +5%% movement & attack speed per painted enemy or surface (max 100%%).",
+	CardData.PaintColor.RED:    "Feng Shui: +1%% movement & attack speed per painted enemy or surface (max 100%%).",
 }
 
 # Tunable so callers can swap card sizes if a future card view changes scale.

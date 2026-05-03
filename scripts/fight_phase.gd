@@ -42,8 +42,8 @@ const CELL_SIZE: float = 3.0
 # room cell-height changes traversable for crawlers (whose step-up is
 # ~1.4m). Walls + platforms get plenty tall via their own constants.
 const STEP_HEIGHT: float = 1.2
-const WALL_MIN_HEIGHT: float = 25.0
-const WALL_JUMP_MARGIN: float = 20.0
+const WALL_MIN_HEIGHT: float = 60.0
+const WALL_JUMP_MARGIN: float = 30.0
 const WALL_THICK: float = 0.5
 const FLOOR_BOTTOM_Y: float = -2.0
 const BAT_ALTITUDE_OFFSET: float = 6.0
@@ -92,6 +92,11 @@ var _meat_buff_label: Label
 var _speed_buff_row: Control
 var _speed_buff_bar: ProgressBar
 var _speed_buff_label: Label
+# Feng Shui (Red Paint) row — bar fills from 0 to max stacks (cap = 100%);
+# label shows "+X%" so the player sees the live bonus.
+var _fengshui_buff_row: Control
+var _fengshui_buff_bar: ProgressBar
+var _fengshui_buff_label: Label
 var _turret_cells: Dictionary = {}
 var _flash_tween: Tween
 # Cells marked as Soil by Planter Box modifiers. Plant cards (Flower, …) check
@@ -257,6 +262,24 @@ class LeafIcon extends Control:
 		draw_line(c + Vector2(0, -8), c + Vector2(0, 8), STEM_COLOR, 1.5, true)
 
 
+# Red Paint / feng shui — small filled diamond, same hue as the
+# RED_PAINT status glyph so the player connects the two cues at a glance.
+class RedDiamondIcon extends Control:
+	const FILL_COLOR := Color(0.95, 0.25, 0.30)
+	const HIGHLIGHT_COLOR := Color(1.0, 0.65, 0.65)
+	func _draw() -> void:
+		var c: Vector2 = size * 0.5
+		var pts := PackedVector2Array([
+			c + Vector2(0, -10),
+			c + Vector2(8, 0),
+			c + Vector2(0, 10),
+			c + Vector2(-8, 0),
+		])
+		draw_colored_polygon(pts, FILL_COLOR)
+		# Top-left highlight gives the diamond a faceted look without an asset.
+		draw_line(c + Vector2(-5, -2), c + Vector2(-1, -7), HIGHLIGHT_COLOR, 1.5, true)
+
+
 # Anchored just below the crosshair, centered horizontally. Each buff row
 # stays hidden until the matching buff timer is non-zero; visibility +
 # bar value + time label all driven from _process via the player's public
@@ -287,6 +310,12 @@ func _build_buff_hud() -> void:
 	_speed_buff_bar = speed_row.get_meta("bar")
 	_speed_buff_label = speed_row.get_meta("label")
 	_buffs_container.add_child(speed_row)
+
+	var feng_row := _make_buff_row(RedDiamondIcon.new(), Color(0.95, 0.25, 0.30))
+	_fengshui_buff_row = feng_row
+	_fengshui_buff_bar = feng_row.get_meta("bar")
+	_fengshui_buff_label = feng_row.get_meta("label")
+	_buffs_container.add_child(feng_row)
 
 
 # One row of: [icon 22x22] [progress bar (expand)] [time label "5.2s"].
@@ -353,6 +382,17 @@ func _refresh_buff_hud() -> void:
 		_speed_buff_label.text = "%.1fs" % speed_left
 	elif _speed_buff_row.visible:
 		_speed_buff_row.visible = false
+	# Feng Shui: only visible when the player has at least one stack. Bar
+	# fills toward the cap; label shows "+N%" so the bonus reads at a glance.
+	var feng_stacks: int = _player.feng_shui_stacks()
+	if feng_stacks > 0:
+		if not _fengshui_buff_row.visible:
+			_fengshui_buff_row.visible = true
+		_fengshui_buff_bar.max_value = max(_player.feng_shui_max_stacks(), 1)
+		_fengshui_buff_bar.value = feng_stacks
+		_fengshui_buff_label.text = "+%d%%" % _player.feng_shui_bonus_pct()
+	elif _fengshui_buff_row.visible:
+		_fengshui_buff_row.visible = false
 
 
 func _show_battle_result(text: String, color: Color) -> void:

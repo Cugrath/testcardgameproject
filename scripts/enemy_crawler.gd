@@ -72,6 +72,13 @@ var _stuck_recovery_timer: float = 0.0
 var _last_position: Vector3 = Vector3.ZERO
 var _status: StatusComponent
 const STATUS_ICON_Y: float = 1.3
+# Visibility halo — same pattern as the turret + bat. Shadowless for perf.
+const HALO_RANGE: float = 6.0
+const HALO_ENERGY: float = 1.4
+const HALO_OFFSET_Y: float = 0.6
+const HOSTILE_HALO_COLOR := Color(1.0, 0.45, 0.45)
+const FRIENDLY_HALO_COLOR := Color(0.45, 1.0, 0.55)
+var _halo: OmniLight3D
 
 
 func _ready() -> void:
@@ -95,6 +102,13 @@ func _ready() -> void:
 	_status.status_applied.connect(_on_status_applied)
 	_status.status_tick.connect(_on_status_tick)
 	add_child(_status)
+	_halo = OmniLight3D.new()
+	_halo.omni_range = HALO_RANGE
+	_halo.light_energy = HALO_ENERGY
+	_halo.shadow_enabled = false
+	_halo.light_color = FRIENDLY_HALO_COLOR if is_friendly else HOSTILE_HALO_COLOR
+	_halo.position = Vector3(0, HALO_OFFSET_Y, 0)
+	add_child(_halo)
 
 
 func apply_status(kind: int) -> bool:
@@ -105,6 +119,13 @@ func apply_status(kind: int) -> bool:
 
 func has_status(kind: int) -> bool:
 	return _status != null and _status.has(kind)
+
+
+# "Consume Wet → apply X" — see StatusComponent for the contract.
+func consume_wet_apply(kind: int) -> bool:
+	if _status == null:
+		return false
+	return _status.consume_wet_apply(kind)
 
 
 func _on_status_applied(kind: int) -> void:

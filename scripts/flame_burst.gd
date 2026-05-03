@@ -10,7 +10,10 @@ const INITIAL_OUTER: float = 0.10
 const INITIAL_INNER: float = 0.05
 
 
-func setup(from: Vector3, direction: Vector3, range_m: float, cone_half_deg: float, lifetime: float = 0.20) -> void:
+# Caller can override the ring color (e.g. Spray Paint passes its paint color)
+# without forking the class. Default = the orange flame look used by the
+# flamethrower / flame turret.
+func setup(from: Vector3, direction: Vector3, range_m: float, cone_half_deg: float, lifetime: float = 0.20, override_color: Color = FLAME_COLOR) -> void:
 	if direction.length_squared() < 0.0001 or range_m <= 0.0:
 		queue_free()
 		return
@@ -29,9 +32,9 @@ func setup(from: Vector3, direction: Vector3, range_m: float, cone_half_deg: flo
 	mesh_inst.rotation = Vector3(deg_to_rad(90.0), 0, 0)
 
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = FLAME_COLOR
+	mat.albedo_color = override_color
 	mat.emission_enabled = true
-	mat.emission = FLAME_COLOR
+	mat.emission = override_color
 	mat.emission_energy_multiplier = 4.0
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -49,7 +52,7 @@ func setup(from: Vector3, direction: Vector3, range_m: float, cone_half_deg: flo
 	tw.tween_property(self, "global_position", end_pos, lifetime)
 	tw.tween_property(torus, "outer_radius", final_outer, lifetime)
 	tw.tween_property(torus, "inner_radius", final_inner, lifetime)
-	var fade_color: Color = FLAME_COLOR
+	var fade_color: Color = override_color
 	fade_color.a = 0.0
 	tw.tween_property(mat, "albedo_color", fade_color, lifetime)
 	tw.tween_property(mat, "emission_energy_multiplier", 0.0, lifetime)

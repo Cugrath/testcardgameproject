@@ -1791,13 +1791,78 @@ func _run_checkout() -> void:
 	var total: int = _counter_total_price()
 	if not GameState.spend_gold(total):
 		return
-	# Apply each item's effect.
+	# Sweep counter once: apply non-paint items immediately; queue paint cards
+	# for the picker. Counter is cleared either way — paint cards are still
+	# paid for, just deferred-add until color resolves.
+	var paint_queue: Array[Node3D] = []
 	for item in arr:
-		_apply_item_purchase(item)
-		item.queue_free()
-		_items.erase(item)
+		if _item_needs_paint_pick(item):
+			paint_queue.append(item)
+		else:
+			_apply_item_purchase(item)
+			item.queue_free()
+			_items.erase(item)
 	_counter.set_meta("items", [])
 	_refresh_counter_total()
+	if not paint_queue.is_empty():
+		_process_paint_pick_queue(paint_queue, false)
+
+
+# True if `item` is a deck-bound card with the Paint keyword + UNSET color.
+# Centralized so checkout + force-checkout both share the same predicate.
+func _item_needs_paint_pick(item: Node3D) -> bool:
+	if item == null or not is_instance_valid(item):
+		return false
+	if item.get_meta("item_kind", "") != "card":
+		return false
+	var c: CardData = item.get_meta("card", null)
+	return c != null and c.is_paint_card() and c.paint_color == CardData.PaintColor.UNSET
+
+
+# Process paint cards serially via PaintColorPicker. Blocks shop interactions
+# (mouse visible, _interactions_blocked = true) until the queue empties, then
+# unblocks and re-captures. If `then_complete_phase` is set we also exit the
+# shop on completion (used by the exit-modal "Check out and Leave" path).
+func _process_paint_pick_queue(queue: Array[Node3D], then_complete_phase: bool) -> void:
+	if queue.is_empty():
+		_unblock_after_paint_picks(then_complete_phase)
+		return
+	# Block once on entry — pickers are stacked serially while this is true.
+	if not _interactions_blocked:
+		_interactions_blocked = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var item: Node3D = queue.pop_front()
+	var card: CardData = item.get_meta("card", null)
+	if card == null:
+		# Shouldn't happen — fall through to next item.
+		_process_paint_pick_queue(queue, then_complete_phase)
+		return
+	var picker := PaintColorPicker.open(_ui, card)
+	picker.picked.connect(_on_shop_paint_picked.bind(item, queue, then_complete_phase))
+
+
+func _on_shop_paint_picked(color: int, item: Node3D, queue: Array[Node3D], then_complete_phase: bool) -> void:
+	var card: CardData = item.get_meta("card", null)
+	if card != null:
+		var painted: CardData = card.duplicate(true) as CardData
+		painted.paint_color = color
+		GameState.add_card(painted)
+	if is_instance_valid(item):
+		item.queue_free()
+		_items.erase(item)
+	# Tail-call the next picker (or unblock if the queue's drained).
+	_process_paint_pick_queue(queue, then_complete_phase)
+
+
+func _unblock_after_paint_picks(then_complete_phase: bool) -> void:
+	_interactions_blocked = false
+	if then_complete_phase:
+		# Same exit handoff the modal "Check out and Leave" path uses — sets
+		# mouse visible, complete_side_phase routes back to map / reward.
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		GameState.complete_side_phase()
+	else:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 # Used both by checkout and the exit-modal "Check out" path.
@@ -1839,13 +1904,28 @@ func _force_checkout_all() -> bool:
 		total += int(it.get_meta("price", 0))
 	if not GameState.spend_gold(total):
 		return false
+	# Same paint-pick fork as _run_checkout. Cards needing pick are deferred;
+	# everything else applies immediately.
+	var paint_queue: Array[Node3D] = []
 	for it in counter_items:
-		_apply_item_purchase(it)
-		it.queue_free()
-		_items.erase(it)
+		if _item_needs_paint_pick(it):
+			paint_queue.append(it)
+		else:
+			_apply_item_purchase(it)
+			it.queue_free()
+			_items.erase(it)
 	if _counter != null:
 		_counter.set_meta("items", [])
 	_refresh_counter_total()
+	if not paint_queue.is_empty():
+		# Defer the actual phase exit until the paint queue drains so the
+		# pickers don't get torn down with the shop. _process_paint_pick_queue
+		# calls complete_side_phase() once everything resolves.
+		_process_paint_pick_queue(paint_queue, true)
+		# Returning false here would re-show the modal — we WANT the modal
+		# closed so the picker has the screen. The caller path
+		# (_on_modal_checkout_and_leave) reads this bool to decide; tweak
+		# below if needed.
 	return true
 
 

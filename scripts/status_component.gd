@@ -100,6 +100,18 @@ func remove(kind: int) -> void:
 		_remove(kind)
 
 
+# "Consume Wet to apply X" pattern — returns true if the entity was Wet
+# (which gets removed) and X was force-applied. Returns false if the entity
+# wasn't Wet (no-op). Used by Generator and any future electrify source that
+# wants Wet → Shocked transmutation. Bypasses the standard apply gate
+# because we just removed the Wet that would otherwise gate it.
+func consume_wet_apply(kind: int) -> bool:
+	if not has(StatusEffects.Kind.WET):
+		return false
+	_remove(StatusEffects.Kind.WET)
+	return _force_apply(kind)
+
+
 func clear_all() -> void:
 	for kind in _remaining.keys():
 		_clear_icon(kind)

@@ -148,6 +148,26 @@ func is_paint_card() -> bool:
 	return keywords.has("Paint")
 
 
+# Returns the display name with the chosen paint color suffixed (e.g.
+# "Spray Paint (Gold)") once the player has picked one. Cards with no paint
+# keyword and unset paint cards return the raw display_name unchanged so the
+# UI doesn't accidentally annotate non-paint cards.
+func paint_display_name() -> String:
+	if not is_paint_card() or paint_color == PaintColor.UNSET:
+		return display_name
+	return "%s (%s)" % [display_name, paint_color_name(paint_color)]
+
+
+# Static helper for the picker UI + tooltip code. Lives here (rather than
+# StatusEffects) so the CardData enum + name strings stay co-located.
+static func paint_color_name(pc: int) -> String:
+	match pc:
+		PaintColor.PURPLE: return "Purple"
+		PaintColor.GOLD: return "Gold"
+		PaintColor.RED: return "Red"
+	return "?"
+
+
 # Convenience for the weapon-card system: true if playing this card opens
 # the weapon-slot picker (rifle vs shotgun) instead of queuing a normal
 # arena modifier.

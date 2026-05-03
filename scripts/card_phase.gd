@@ -647,11 +647,38 @@ func _populate_dev_panel() -> void:
 
 
 func _dev_add_to_deck(card: CardData) -> void:
-	GameState.add_card(card)
+	_dev_grant_card(card, "deck")
 
 
 func _dev_add_to_hand(card: CardData) -> void:
-	GameState.add_card_to_hand(card)
+	_dev_grant_card(card, "hand")
+
+
+# Shared add path for the dev panel's "+ Deck" / "+ Hand" buttons. Matches
+# the reward + shop + upgrade flows: paint cards with UNSET color get the
+# picker first, then the duplicated + stamped copy lands in the chosen pile.
+# `dest` is "deck" or "hand".
+func _dev_grant_card(card: CardData, dest: String) -> void:
+	if card == null:
+		return
+	if card.is_paint_card() and card.paint_color == CardData.PaintColor.UNSET:
+		var picker := PaintColorPicker.open(self, card)
+		picker.picked.connect(_on_dev_paint_picked.bind(card, dest))
+		return
+	_dev_commit_grant(card, dest)
+
+
+func _on_dev_paint_picked(color: int, card: CardData, dest: String) -> void:
+	var painted: CardData = card.duplicate(true) as CardData
+	painted.paint_color = color
+	_dev_commit_grant(painted, dest)
+
+
+func _dev_commit_grant(card: CardData, dest: String) -> void:
+	if dest == "hand":
+		GameState.add_card_to_hand(card)
+	else:
+		GameState.add_card(card)
 
 
 func _on_start_fight_pressed() -> void:

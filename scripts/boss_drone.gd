@@ -191,6 +191,13 @@ func has_status(kind: int) -> bool:
 	return _status != null and _status.has(kind)
 
 
+# "Consume Wet → apply X" — see StatusComponent for the contract.
+func consume_wet_apply(kind: int) -> bool:
+	if _status == null:
+		return false
+	return _status.consume_wet_apply(kind)
+
+
 # Apply-damage routing for the boss. Boss body absorbs all damage (no
 # take_damage of its own), so route the apply tick to the closest live
 # part instead so it isn't silently lost on the body's armor. Reads the

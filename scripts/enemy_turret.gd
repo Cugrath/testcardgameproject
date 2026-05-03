@@ -63,6 +63,15 @@ var _warn_beam_raycast_timer: float = 0.0
 const WARN_BEAM_RAYCAST_INTERVAL: float = 0.1
 var _status: StatusComponent
 const STATUS_ICON_Y: float = 1.8
+# Visibility halo — soft point light so the player can see enemies even in
+# dim arenas. Shadowless to keep the GL-Compat fragment cost minimal; range
+# is tuned narrow so multiple enemies' lights don't pile up on one fragment.
+const HALO_RANGE: float = 8.0
+const HALO_ENERGY: float = 1.6
+const HALO_OFFSET_Y: float = 1.2
+const HOSTILE_HALO_COLOR := Color(1.0, 0.45, 0.45)
+const FRIENDLY_HALO_COLOR := Color(0.45, 1.0, 0.55)
+var _halo: OmniLight3D
 # Aim pitch is tracked virtually so the body itself stays level (only yaws);
 # fire direction + warning beam apply the pitch via _aim_dir(). Without this
 # the whole turret visually tilts up and down which looked wrong.
@@ -105,6 +114,13 @@ func _ready() -> void:
 	_status.status_applied.connect(_on_status_applied)
 	_status.status_tick.connect(_on_status_tick)
 	add_child(_status)
+	_halo = OmniLight3D.new()
+	_halo.omni_range = HALO_RANGE
+	_halo.light_energy = HALO_ENERGY
+	_halo.shadow_enabled = false
+	_halo.light_color = FRIENDLY_HALO_COLOR if is_friendly else HOSTILE_HALO_COLOR
+	_halo.position = Vector3(0, HALO_OFFSET_Y, 0)
+	add_child(_halo)
 	hp_changed.emit(hp, max_hp)
 
 
@@ -116,6 +132,14 @@ func apply_status(kind: int) -> bool:
 
 func has_status(kind: int) -> bool:
 	return _status != null and _status.has(kind)
+
+
+# "Consume Wet → apply X" — see StatusComponent for the contract. Returns
+# true if the enemy was Wet and the new status landed.
+func consume_wet_apply(kind: int) -> bool:
+	if _status == null:
+		return false
+	return _status.consume_wet_apply(kind)
 
 
 # Side-effects fired the FIRST time a status lands (refreshes don't re-fire).

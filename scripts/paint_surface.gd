@@ -23,7 +23,7 @@ const RED := Color(0.95, 0.25, 0.30)
 
 const LIFETIME: float = 8.0
 const APPLY_INTERVAL: float = 0.5
-const RADIUS: float = 2.4
+const DEFAULT_RADIUS: float = 2.4
 const HEIGHT: float = 0.04
 const TRIGGER_HEIGHT: float = 2.4  # tall trigger so jumping enemies still count
 const FADE_TIME: float = 1.0
@@ -34,6 +34,15 @@ const SURFACE_OFFSET: float = 0.02  # nudge above the surface to avoid z-fight
 # enters the tree; defaults to Purple to preserve old call sites.
 @export var paint_color: int = CardData.PaintColor.PURPLE
 @export var color: Color = PURPLE
+# Allow per-spawn radius scaling (e.g. spray paint shrinks the puddle when
+# the player is close to the surface). Defaults to DEFAULT_RADIUS.
+@export var radius: float = DEFAULT_RADIUS
+# When true, _ready skips the downward raycast conform pass and uses the
+# manually-set transform (used by spray paint where we already know the hit
+# point + normal from the firing raycast).
+var _skip_conform: bool = false
+# Optional pre-set normal for manual orient mode. Defaults to UP.
+var _manual_normal: Vector3 = Vector3.UP
 
 var _t: float = 0.0
 var _apply_timer: float = 0.0
@@ -43,27 +52,85 @@ var _mat: StandardMaterial3D
 
 func _ready() -> void:
 	add_to_group("paint_surface")
-	# Painted surfaces also count toward the player's feng shui (Red Paint)
-	# stack — joining a kind-specific group lets player_controller scan for
-	# the count cheaply each tick.
-	if paint_color == CardData.PaintColor.RED:
-		add_to_group("red_paint_surface")
 	collision_layer = 0
 	collision_mask = 1
 	# Deferred — Area3D refuses live property writes while the physics server
 	# is mid-signal, and PaintCan spawns these from inside a body_entered
 	# handler. monitoring defaults to true so we only need to flip monitorable.
 	set_deferred("monitorable", false)
-	color = StatusEffects.color_for_paint_choice(paint_color)
-	_conform_to_surface()
+	# Orientation + group membership are deferred to the next frame so callers
+	# that call setup() / setup_at_hit() AFTER add_child still get their
+	# choices honored. Without this, the manual-orient path (Spray Paint hit
+	# normal) would lose the rotation because _ready already ran the
+	# downward-conform path.
+	call_deferred("_finalize_orientation")
 	_build_visuals()
 
 
-# Setter helper used by spawners (PaintCan, Spray Paint weapon) to lock the
-# color before _ready runs. Setting `paint_color` directly works too — this
-# is just nicer at the call site.
-func setup(pc: int) -> void:
+# Runs one frame after _ready (deferred), giving spawners a chance to set
+# `paint_color`, `radius`, and either `_skip_conform` + `_manual_normal` (via
+# setup_at_hit) or nothing (the conform path). Centralizes init so order of
+# operations in the spawner doesn't matter.
+func _finalize_orientation() -> void:
+	color = StatusEffects.color_for_paint_choice(paint_color)
+	# Late-binding the group join too — paint_color may have changed between
+	# _ready and now (Spray Paint stamps its color via setup_at_hit).
+	if paint_color == CardData.PaintColor.RED and not is_in_group("red_paint_surface"):
+		add_to_group("red_paint_surface")
+	# Resize the disc + collision to match the (possibly updated) radius.
+	_apply_radius_to_visuals()
+	# Repaint the disc material — _build_visuals ran in _ready with the
+	# default color (Purple), so without this the puddle would never match
+	# the picked paint color.
+	if _mat != null:
+		_mat.albedo_color = Color(color.r, color.g, color.b, 0.95)
+		_mat.emission = color
+	if _skip_conform:
+		_apply_manual_orient()
+	else:
+		_conform_to_surface()
+
+
+# Re-applies the disc + cylinder collision sizing using the current `radius`.
+# Cheap — only the two shape resources need updating.
+func _apply_radius_to_visuals() -> void:
+	for child in get_children():
+		if child is CollisionShape3D:
+			var s = child.shape
+			if s is CylinderShape3D:
+				(s as CylinderShape3D).radius = radius
+		elif child is MeshInstance3D:
+			var m = child.mesh
+			if m is CylinderMesh:
+				(m as CylinderMesh).top_radius = radius
+				(m as CylinderMesh).bottom_radius = radius
+
+
+# Generic spawner setup. `pc` = PaintColor enum; optional `r` overrides
+# DEFAULT_RADIUS. PaintCan + AoE spawners use this; Spray Paint uses
+# setup_at_hit() for surface-aware placement.
+func setup(pc: int, r: float = DEFAULT_RADIUS) -> void:
 	paint_color = pc
+	radius = r
+
+
+# Spray Paint spawn path — caller already raycast and hit a wall/floor; pass
+# the hit position + normal and we'll align flush instead of doing our own
+# downward raycast (which would miss for wall hits anyway).
+func setup_at_hit(pc: int, r: float, hit_pos: Vector3, hit_normal: Vector3) -> void:
+	paint_color = pc
+	radius = r
+	global_position = hit_pos
+	_manual_normal = hit_normal if hit_normal.length_squared() > 0.0001 else Vector3.UP
+	_skip_conform = true
+
+
+func _apply_manual_orient() -> void:
+	var n: Vector3 = _manual_normal.normalized()
+	global_position = global_position + n * SURFACE_OFFSET
+	if not n.is_equal_approx(Vector3.UP):
+		var rot := Quaternion(Vector3.UP, n)
+		global_transform.basis = Basis(rot)
 
 
 # Cast down from the spawn position to find the actual floor surface (or
@@ -95,7 +162,7 @@ func _conform_to_surface() -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
-	shape.radius = RADIUS
+	shape.radius = radius
 	shape.height = TRIGGER_HEIGHT
 	col.shape = shape
 	col.position = Vector3(0, TRIGGER_HEIGHT * 0.5, 0)
@@ -104,8 +171,8 @@ func _build_visuals() -> void:
 	# stuck to the surface rather than a glowing magic circle.
 	var mesh := MeshInstance3D.new()
 	var disc := CylinderMesh.new()
-	disc.top_radius = RADIUS
-	disc.bottom_radius = RADIUS
+	disc.top_radius = radius
+	disc.bottom_radius = radius
 	disc.height = HEIGHT
 	mesh.mesh = disc
 	_mat = StandardMaterial3D.new()

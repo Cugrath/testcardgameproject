@@ -144,7 +144,7 @@ var _speed_buff_applied_mult: float = 1.0
 # Red Paint feng shui buff — every painted enemy + red_paint_surface in the
 # scene contributes 5% to player movement + attack speed, capped at 100%.
 # Recomputed on a tight interval (cheap — group iteration only).
-const FENG_SHUI_PER_INSTANCE: float = 0.05
+const FENG_SHUI_PER_INSTANCE: float = 0.01
 const FENG_SHUI_MAX: float = 1.0
 const FENG_SHUI_REFRESH_INTERVAL: float = 0.25
 var _feng_shui_mult: float = 1.0
@@ -1092,6 +1092,24 @@ func food_buff_max_duration() -> float:
 	return FOOD_BUFF_DURATION
 
 
+# --- Feng Shui (Red Paint) HUD accessors ------------------------------------
+# Cheap getters so the fight HUD can show stack count + bonus % without
+# poking private fields. Stack count is the live value the buff applier just
+# computed; bonus % is the rounded percentage above baseline.
+
+func feng_shui_stacks() -> int:
+	# Reverse the lerp the buff applier did: stacks = round((mult - 1) / per).
+	return int(round((_feng_shui_mult - 1.0) / FENG_SHUI_PER_INSTANCE))
+
+
+func feng_shui_max_stacks() -> int:
+	return int(round(FENG_SHUI_MAX / FENG_SHUI_PER_INSTANCE))
+
+
+func feng_shui_bonus_pct() -> int:
+	return int(round((_feng_shui_mult - 1.0) * 100.0))
+
+
 func add_ammo(rifle: int, shotgun: int) -> void:
 	rifle_ammo = clampi(rifle_ammo + rifle, 0, max_rifle_ammo)
 	shotgun_ammo = clampi(shotgun_ammo + shotgun, 0, max_shotgun_ammo)
@@ -1136,7 +1154,10 @@ const WEAPON_FIRE_RIFLE_SLOT: int = 0
 const WEAPON_FIRE_SHOTGUN_SLOT: int = 1
 
 const NAIL_PROJECTILE_SCRIPT := preload("res://scripts/nail_projectile.gd")
+const WATER_PROJECTILE_SCRIPT := preload("res://scripts/water_projectile.gd")
 const PAINT_SURFACE_SCRIPT := preload("res://scripts/paint_surface.gd")
+const TORCH_BURST_SCRIPT := preload("res://scripts/torch_burst.gd")
+const FLAME_BURST_SCRIPT_REF := preload("res://scripts/flame_burst.gd")
 
 
 # Nail Gun: high-damage projectile, sticky-on-hit. Applies SHOCKED on hit
@@ -1156,14 +1177,17 @@ func _fire_nail_gun(slot: int) -> void:
 	nail.setup(from, dir, self)
 
 
-# Spray Paint: sustained cone weapon. 8 ticks/sec, low damage, applies the
-# card's chosen paint color status and drops a small paint surface where the
-# beam ends (ground impact).
+# Spray Paint: sustained cone weapon styled like the flamethrower (FlameBurst
+# torus visuals, paint-tinted). Each tick applies damage + paint status to
+# enemies in the cone, AND raycasts forward to find the wall/floor the
+# spray's hitting — paint surfaces only spawn on environment hits, never
+# mid-air. Surface radius scales with hit distance (closer = smaller spot,
+# like real spray paint).
 var _spray_tick_count: int = 0
 func _fire_spray_paint(slot: int) -> void:
 	if GameState.spray_paint_ammo <= 0:
 		return
-	_set_slot_cooldown(slot, 0.08)
+	_set_slot_cooldown(slot, 0.06)  # ~16 ticks/sec, matches flamethrower cadence
 	_spray_tick_count += 1
 	var n: int = max(1, GameState.SPRAY_PAINT_AMMO_PER_N)
 	if _spray_tick_count % n == 0:
@@ -1176,6 +1200,7 @@ func _fire_spray_paint(slot: int) -> void:
 	var cos_half: float = cos(deg_to_rad(GameState.SPRAY_PAINT_CONE_DEG))
 	var dmg: int = int(round(GameState.SPRAY_PAINT_DAMAGE * _banner_damage_mult * _damage_buff_mult))
 	var status_kind: int = StatusEffects.status_for_paint_color(GameState.spray_paint_color)
+	# Cone enemy sweep — same cheap dot-product cull the flamethrower uses.
 	for enemy in get_tree().get_nodes_in_group("hostile_enemy"):
 		if not is_instance_valid(enemy):
 			continue
@@ -1191,54 +1216,78 @@ func _fire_spray_paint(slot: int) -> void:
 			enemy.take_damage(dmg)
 		if enemy.has_method("apply_status"):
 			enemy.apply_status(status_kind)
-	# Spawn a paint surface at the beam end every few ticks so paint splatters
-	# accumulate on the ground in front of the player.
-	if _spray_tick_count % 4 == 0:
-		var ps = PAINT_SURFACE_SCRIPT.new()
-		ps.paint_color = GameState.spray_paint_color
-		get_tree().current_scene.add_child(ps)
-		ps.global_position = aim_from + forward * (range_m * 0.5)
+	# Cone visual — one tinted ring per tick along the aim axis.
+	var paint_color_rgb: Color = StatusEffects.color_for_paint_choice(GameState.spray_paint_color)
+	var burst = FLAME_BURST_SCRIPT_REF.new()
+	get_parent().add_child(burst)
+	burst.setup(_muzzle_world_pos(), forward, range_m, GameState.SPRAY_PAINT_CONE_DEG, GameState.SPRAY_PAINT_BURST_LIFETIME, paint_color_rgb)
+	# Environment-only paint surface: raycast forward, only spawn if we hit
+	# something that ISN'T a damageable enemy. Skips mid-air spawns entirely.
+	# Cadence is tunable in GameState (SPRAY_PAINT_SURFACE_PER_N_TICKS).
+	var surf_n: int = max(1, GameState.SPRAY_PAINT_SURFACE_PER_N_TICKS)
+	if _spray_tick_count % surf_n != 0:
+		return
+	var space := get_world_3d().direct_space_state
+	var endpoint := aim_from + forward * range_m
+	var query := PhysicsRayQueryParameters3D.create(aim_from, endpoint)
+	query.exclude = [self]
+	query.collide_with_areas = false  # ignore hostile area3d's; want world geometry
+	var hit := space.intersect_ray(query)
+	if not hit.has("collider"):
+		return
+	var collider = hit.collider
+	# Only paint the world — skip enemies (they got the status above).
+	if collider != null and collider.has_method("take_damage"):
+		return
+	var hit_pos: Vector3 = hit.get("position", endpoint)
+	var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
+	# Distance-scaled puddle radius — closer = smaller, like real spray paint.
+	var dist_to_hit: float = aim_from.distance_to(hit_pos)
+	var t: float = clampf(dist_to_hit / range_m, 0.0, 1.0)
+	var puddle_r: float = lerpf(GameState.SPRAY_PAINT_PUDDLE_NEAR_RADIUS, GameState.SPRAY_PAINT_PUDDLE_FAR_RADIUS, t)
+	var ps = PAINT_SURFACE_SCRIPT.new()
+	get_tree().current_scene.add_child(ps)
+	ps.setup_at_hit(GameState.spray_paint_color, puddle_r, hit_pos, hit_normal)
 
 
-# Watering Can: short-range pellet shotgun. Each pellet applies WET. Also
-# waters every plant in WATERING_CAN_RANGE on each fire (call on the shot
-# button, not on every pellet — single waterable application per trigger).
+# Watering Can: continuous fast-fire stream of gravity-affected water
+# droplets. Each droplet on impact applies WET to any enemy hit AND waters
+# any plant within the droplet's splash radius. Ammo drains every Nth tick
+# (configurable in GameState) so the visual rate isn't the same as the
+# economic cost.
+var _watering_tick_count: int = 0
 func _fire_watering_can(slot: int) -> void:
 	if GameState.watering_can_ammo <= 0:
 		return
-	GameState.watering_can_ammo -= 1
 	_set_slot_cooldown(slot, GameState.WATERING_CAN_INTERVAL)
-	ammo_changed.emit()
-	_kick_gun(0.07, 0.07)
-	var aim_from: Vector3 = camera.global_position
+	_watering_tick_count += 1
+	var n: int = max(1, GameState.WATERING_CAN_AMMO_PER_N)
+	if _watering_tick_count % n == 0:
+		GameState.watering_can_ammo -= 1
+		ammo_changed.emit()
+	_kick_gun(0.014, 0.018)
+	# Aim with a small random spread so the stream reads like a hose, not a
+	# straight laser. Slight upward bias so the gravity arc lands at a useful
+	# crosshair distance instead of falling immediately.
 	var cam_basis: Basis = camera.global_transform.basis
 	var forward: Vector3 = -cam_basis.z
 	var right: Vector3 = cam_basis.x
 	var up: Vector3 = cam_basis.y
 	var half_angle: float = deg_to_rad(GameState.WATERING_CAN_SPREAD_DEG)
-	var dmg: int = int(round(GameState.WATERING_CAN_DAMAGE_PER_PELLET * _banner_damage_mult * _damage_buff_mult))
-	var tracer_from: Vector3 = _muzzle_world_pos()
-	for i in GameState.WATERING_CAN_PELLETS:
-		var theta := randf() * TAU
-		var r := tan(half_angle) * sqrt(randf())
-		var dir := (forward + right * cos(theta) * r + up * sin(theta) * r).normalized()
-		var hit_point := _hitscan(aim_from, dir, dmg, 0.25, GameState.WATERING_CAN_RANGE)
-		_spawn_tracer(tracer_from, hit_point, Color(0.40, 0.75, 1.00), 0.06, 0.06, 3.0)
-		# Apply WET to whatever the pellet hit (if it was an enemy with status).
-		_apply_status_at_pellet(aim_from, dir, GameState.WATERING_CAN_RANGE, StatusEffects.Kind.WET)
-	# Water every plant within range on each shot — single call regardless of
-	# pellets fired so it doesn't stack 5x per shot.
-	for plant in get_tree().get_nodes_in_group("plant"):
-		if not is_instance_valid(plant):
-			continue
-		if aim_from.distance_to((plant as Node3D).global_position) <= GameState.WATERING_CAN_RANGE:
-			if plant.has_method("apply_water"):
-				plant.apply_water()
+	var theta := randf() * TAU
+	var r := tan(half_angle) * sqrt(randf())
+	var dir := (forward + right * cos(theta) * r + up * sin(theta) * r).normalized()
+	# Pre-bias so the centerline crosshair lands ~6m out before gravity dominates.
+	dir = (dir + up * 0.10).normalized()
+	var dmg: int = int(round(GameState.WATERING_CAN_DAMAGE_PER_DROPLET * _banner_damage_mult * _damage_buff_mult))
+	var droplet = WATER_PROJECTILE_SCRIPT.new()
+	get_tree().current_scene.add_child(droplet)
+	droplet.setup(_muzzle_world_pos(), dir, self, GameState.WATERING_CAN_LAUNCH_SPEED, dmg)
 
 
-# Long-range hitscan beam. Each tick: damage + apply HEAT to hit enemy.
-# Cooks Up any FoodConsumable producers (CrockPot, future ones) the beam
-# touches.
+# Long-range torus beam. Each tick: hitscan damage + HEAT apply, plus a
+# travelling TorchBurst ring for visual feedback. Cooks Up nearby food
+# producers within range of the beam endpoint.
 var _torch_tick_count: int = 0
 func _fire_blow_torch(slot: int) -> void:
 	if GameState.blow_torch_ammo <= 0:
@@ -1254,13 +1303,14 @@ func _fire_blow_torch(slot: int) -> void:
 	var dir: Vector3 = -camera.global_transform.basis.z
 	var dmg: int = int(round(GameState.BLOW_TORCH_DAMAGE * GameState.fire_damage_mult * _banner_damage_mult * _damage_buff_mult))
 	var hit_point := _hitscan(aim_from, dir, dmg, 0.25, GameState.BLOW_TORCH_RANGE)
-	_spawn_tracer(_muzzle_world_pos(), hit_point, Color(1.00, 0.55, 0.20), 0.07, 0.05, 5.0)
-	# Apply HEAT + Cook Up to whatever the beam hit at hit_point — since we
-	# already raycast for damage, do a second short shape query at hit_point
-	# is overkill. Instead, sweep group iteration for any enemy on the ray
-	# (cheap with the beam range cap).
+	# Visual: a fixed-size ring travelling along the aim axis. Speed comes
+	# from BLOW_TORCH_RANGE / BLOW_TORCH_BURST_LIFETIME (tunable in GameState).
+	var burst = TORCH_BURST_SCRIPT.new()
+	get_parent().add_child(burst)
+	burst.setup(_muzzle_world_pos(), dir, GameState.BLOW_TORCH_RANGE, GameState.BLOW_TORCH_BURST_LIFETIME)
+	# HEAT to whatever the hitscan resolved — single ray, cheap.
 	_apply_status_at_pellet(aim_from, dir, GameState.BLOW_TORCH_RANGE, StatusEffects.Kind.HEAT)
-	# Cook Up nearby food producers — pots within 1.5m of the beam endpoint.
+	# Cook Up nearby food producers — pots within 2.5m of the beam endpoint.
 	var cookup_id: int = get_instance_id() + slot * 7  # distinct per-slot torch
 	for pot in get_tree().get_nodes_in_group("food_producer"):
 		if not is_instance_valid(pot):

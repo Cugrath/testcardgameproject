@@ -12,7 +12,6 @@ extends Node3D
 # triggers the drop. Once the chandelier lands, the entity persists for a
 # moment (impact splash) then frees itself.
 
-const CHARM_RADIUS: float = 9.0
 const HANG_HEIGHT: float = 9.0
 const CHAIN_HP: int = 1  # any single shot drops it
 const DROP_DAMAGE: int = 80
@@ -70,8 +69,12 @@ class ChandelierChain:
 
 func setup() -> void:
 	_build_visuals()
-	_charm_one_nearby()
 	_chain.broken.connect(_on_chain_broken)
+	# fight_phase spawns modifiers BEFORE the wave's enemies are added to the
+	# tree, so calling _charm_nearest_in_room synchronously here would find
+	# zero hostiles. Defer to the end of the frame — by then _spawn_wave has
+	# attached the enemies and the hostile_enemy group is populated.
+	call_deferred("_charm_nearest_in_room")
 
 
 func _build_visuals() -> void:
@@ -146,17 +149,22 @@ func _build_visuals() -> void:
 			add_child(crystal)
 
 
-func _charm_one_nearby() -> void:
+# Charm the nearest hostile in the ROOM — no distance cap, per design. Skips
+# our own chain (it's in hostile_enemy so the player can shoot it). Iterates
+# the whole hostile_enemy group once; cheap even for large fights.
+func _charm_nearest_in_room() -> void:
 	var origin: Vector3 = global_position
 	var nearest: Node3D = null
 	var best_d: float = INF
 	for h in get_tree().get_nodes_in_group("hostile_enemy"):
 		if not is_instance_valid(h) or not (h is Node3D):
 			continue
+		if h == _chain:
+			continue
 		if h.has_method("is_dead") and h.is_dead():
 			continue
 		var d: float = origin.distance_to((h as Node3D).global_position)
-		if d <= CHARM_RADIUS and d < best_d:
+		if d < best_d:
 			best_d = d
 			nearest = h
 	if nearest != null and nearest.has_method("set_friendly"):

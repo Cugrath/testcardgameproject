@@ -62,7 +62,10 @@ func _refresh() -> void:
 	if card_data == null:
 		return
 	cost_label.text = "$%d" % card_data.cost
-	title_label.text = card_data.display_name
+	# Paint cards with a chosen color get the color suffixed in the title
+	# ("Spray Paint (Purple)"); unset paint cards stay generic so the player
+	# isn't lied to about which color they're getting.
+	title_label.text = card_data.paint_display_name()
 	effect_label_node.text = "%s x%d" % [card_data.effect_label(), card_data.effect_amount]
 	desc_label.text = _format_description(card_data.description, card_data.keywords)
 	if card_data.art != null:
@@ -145,7 +148,7 @@ func _make_drag_preview() -> Control:
 	var color: Color = BlueprintStyle.color_for_rarity(card_data.rarity)
 	BlueprintStyle.style_panel(preview, BlueprintStyle.PANEL_HIGH, color)
 	var label := Label.new()
-	label.text = "%s\n($%d)" % [card_data.display_name, card_data.cost]
+	label.text = "%s\n($%d)" % [card_data.paint_display_name(), card_data.cost]
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.anchor_right = 1.0

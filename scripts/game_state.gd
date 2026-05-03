@@ -18,8 +18,6 @@ const STARTING_DECK_PATHS: Array[String] = [
 	"res://resources/cards/cover.tres",
 	"res://resources/cards/platform.tres",
 	"res://resources/cards/ammo_crate.tres",
-	"res://resources/cards/ammo_crate.tres",
-	"res://resources/cards/health_pack.tres",
 	"res://resources/cards/health_pack.tres",
 ]
 const REWARD_CARD_PATHS: Array[String] = [
@@ -161,18 +159,36 @@ const NAIL_GUN_INTERVAL: float = 0.32
 const SPRAY_PAINT_MAX_AMMO: int = 60
 const SPRAY_PAINT_DAMAGE: int = 4
 const SPRAY_PAINT_AMMO_PER_N: int = 6
-const SPRAY_PAINT_RANGE: float = 7.0
+const SPRAY_PAINT_RANGE: float = 10.0
 const SPRAY_PAINT_CONE_DEG: float = 22.0
-const WATERING_CAN_MAX_AMMO: int = 16
-const WATERING_CAN_DAMAGE_PER_PELLET: int = 6
-const WATERING_CAN_PELLETS: int = 5
-const WATERING_CAN_INTERVAL: float = 0.7
-const WATERING_CAN_RANGE: float = 12.0
-const WATERING_CAN_SPREAD_DEG: float = 14.0
+# Distance-scaled paint puddle radius — closer to the surface = smaller
+# spot, like real spray paint. Min/max anchor the lerp; SPRAY_PAINT_RANGE
+# lerps from 0m (NEAR) to range (FAR).
+const SPRAY_PAINT_PUDDLE_NEAR_RADIUS: float = 0.25
+const SPRAY_PAINT_PUDDLE_FAR_RADIUS: float = 2.4
+# Burst (cone visual) lifetime.
+const SPRAY_PAINT_BURST_LIFETIME: float = 0.25
+# Paint surface spawn cadence: spawn one paint splat every Nth fire tick.
+# 1 = every tick (fastest, ~16/sec); higher = slower / cleaner scene.
+const SPRAY_PAINT_SURFACE_PER_N_TICKS: int = 1
+const WATERING_CAN_MAX_AMMO: int = 80
+const WATERING_CAN_DAMAGE_PER_DROPLET: int = 4
+# Continuous spray — one droplet per fire tick at ~12 ticks/sec. Ammo is
+# consumed every Nth tick so the can drains slower than the visible fire rate.
+const WATERING_CAN_INTERVAL: float = 0.08
+const WATERING_CAN_AMMO_PER_N: int = 4
+# Slight muzzle spread so the spray reads like a hose, not a laser.
+const WATERING_CAN_SPREAD_DEG: float = 5.0
+# Initial droplet velocity — gravity in WaterProjectile pulls them down,
+# limiting effective range without a hard range cap.
+const WATERING_CAN_LAUNCH_SPEED: float = 22.0
 const BLOW_TORCH_MAX_AMMO: int = 80
 const BLOW_TORCH_DAMAGE: int = 5
 const BLOW_TORCH_AMMO_PER_N: int = 8
-const BLOW_TORCH_RANGE: float = 25.0
+const BLOW_TORCH_RANGE: float = 35.0
+# How long each torch ring lives — also defines the apparent travel speed
+# (ring travels BLOW_TORCH_RANGE over this duration). Faster = snappier beam.
+const BLOW_TORCH_BURST_LIFETIME: float = 0.45
 var nail_gun_ammo: int = 0
 var spray_paint_ammo: int = 0
 var watering_can_ammo: int = 0
@@ -884,11 +900,17 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 	if card.is_weapon_card():
 		return false
 
-	# Plant cards (cards with the Plants keyword) HARD-require a queued Soil
-	# source on the same cell, in this wave or earlier. Without it the play is
-	# refused — no gold deducted. Plants without soil have no effect, so we
-	# block instead of letting the player burn dollars.
-	if card.keywords.has("Plants"):
+	# Plant cards HARD-require a queued Soil source on the same cell, in this
+	# wave or earlier. Without it the play is refused — no gold deducted.
+	# Plants without soil have no effect, so we block instead of letting the
+	# player burn dollars.
+	#
+	# We branch on effect_type rather than the "Plants" keyword because the
+	# keyword is overloaded: Sprinkler / Watering Can also list "Plants" in
+	# their text ("Waters nearby Plants") even though they aren't plants
+	# themselves. effect_type is the authoritative "this card IS a plant"
+	# signal — _is_plant_effect maps it.
+	if _is_plant_effect(card.effect_type):
 		if not _has_keyword_at_cell(anchor, "Soil", selected_wave_index):
 			return false
 
@@ -1131,6 +1153,15 @@ func _effect_provides_keyword(effect_type: int, keyword: String) -> bool:
 	return false
 
 
+# True if this effect represents a Plant card (must be placed on Soil).
+# Keep this list in sync as new plant-type cards are designed.
+func _is_plant_effect(effect_type: int) -> bool:
+	match effect_type:
+		CardData.EffectType.FLOWER:
+			return true
+	return false
+
+
 func direction_vector(d: int) -> Vector2i:
 	match d:
 		0: return Vector2i(1, 0)
@@ -1325,6 +1356,16 @@ func upgrade_card(base: CardData, target_school: int) -> bool:
 	if not _replace_card(base, upgraded_res):
 		return false
 	return true
+
+
+# Variant used by callers that need to mutate the upgrade resource before it
+# enters the deck — e.g. the paint-color picker stamps the chosen color on a
+# DUPLICATE of the .tres so the shared resource doesn't carry it. Call this
+# instead of upgrade_card() once you have the customized replacement built.
+func upgrade_card_with(base: CardData, replacement: CardData) -> bool:
+	if base == null or replacement == null:
+		return false
+	return _replace_card(base, replacement)
 
 
 func _replace_card(target: CardData, replacement: CardData) -> bool:
