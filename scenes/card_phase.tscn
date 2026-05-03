@@ -93,7 +93,7 @@ theme_override_constants/v_separation = 4
 columns = 5
 
 [node name="HandPanel" type="PanelContainer" parent="Layout" unique_id=1049992473]
-custom_minimum_size = Vector2(0, 220)
+custom_minimum_size = Vector2(0, 320)
 layout_mode = 2
 
 [node name="HandContainer" type="HBoxContainer" parent="Layout/HandPanel" unique_id=309802924]

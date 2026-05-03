@@ -262,7 +262,7 @@ func _build_remove_overlay() -> void:
 	vbox.add_child(scroll)
 
 	_remove_grid = GridContainer.new()
-	_remove_grid.columns = 5
+	_remove_grid.columns = 4
 	_remove_grid.add_theme_constant_override("h_separation", 12)
 	_remove_grid.add_theme_constant_override("v_separation", 12)
 	_remove_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -300,6 +300,36 @@ func _close_remove_overlay() -> void:
 func _on_buy_card(idx: int) -> void:
 	if _resolved:
 		return
+	if idx < 0 or idx >= _options.size():
+		return
+	var card: CardData = _options[idx]
+	# Paint cards must have a color set before joining the deck. The .tres
+	# itself stays UNSET (the resource is shared) — we duplicate it first,
+	# stamp the picked color on the copy, and slot the duplicate into the
+	# reward options before committing the buy.
+	if card != null and card.is_paint_card() and card.paint_color == CardData.PaintColor.UNSET:
+		var picker := PaintColorPicker.open(self, card)
+		picker.picked.connect(_on_paint_color_picked.bind(idx))
+		return
+	if not GameState.buy_reward_card(idx):
+		return
+	_refresh_buy_button(idx)
+	_refresh_buttons()
+
+
+# Continuation of _on_buy_card after the paint color picker resolves. We
+# duplicate the source card so two players running through the same path
+# don't share state, then commit the buy with the duplicate substituted.
+func _on_paint_color_picked(color: int, idx: int) -> void:
+	if _resolved or idx < 0 or idx >= _options.size():
+		return
+	var orig: CardData = _options[idx]
+	var painted: CardData = orig.duplicate(true) as CardData
+	painted.paint_color = color
+	# Slot the painted copy back into both UI + GameState option lists so the
+	# normal buy flow picks it up (including the strikethrough price logic).
+	_options[idx] = painted
+	GameState.current_reward_options[idx] = painted
 	if not GameState.buy_reward_card(idx):
 		return
 	_refresh_buy_button(idx)

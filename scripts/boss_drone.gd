@@ -124,6 +124,8 @@ var _p2_timer: float = 0.0
 var _slides_done: int = 0
 var _contact_cooldown: float = 0.0
 var _missile_timer: float = MISSILE_INITIAL_DELAY
+var _status: StatusComponent
+const STATUS_ICON_Y: float = 4.0
 var _dead: bool = false
 # TIME_SLOW_BUBBLE applies via body_entered → apply_slow on the boss body.
 # Slow factor compresses every per-tick value (bob, missile timer, contact
@@ -172,6 +174,69 @@ func _ready() -> void:
 	_player = get_tree().get_first_node_in_group("player")
 	if _player != null and _player is CollisionObject3D:
 		add_collision_exception_with(_player)
+	_status = StatusComponent.new()
+	_status.position = Vector3(0, STATUS_ICON_Y, 0)
+	_status.status_applied.connect(_on_status_applied)
+	_status.status_tick.connect(_on_status_tick)
+	add_child(_status)
+
+
+func apply_status(kind: int) -> bool:
+	if _status == null:
+		return false
+	return _status.apply(kind)
+
+
+func has_status(kind: int) -> bool:
+	return _status != null and _status.has(kind)
+
+
+# Apply-damage routing for the boss. Boss body absorbs all damage (no
+# take_damage of its own), so route the apply tick to the closest live
+# part instead so it isn't silently lost on the body's armor. Reads the
+# central APPLY_DAMAGE table so new damaging statuses just need an entry.
+func _on_status_applied(kind: int) -> void:
+	if _dead:
+		return
+	var dmg: int = StatusEffects.apply_damage_for(kind)
+	if dmg <= 0:
+		return
+	var nearest: Node = null
+	var best_d: float = INF
+	for c in get_children():
+		if not (c is Node3D):
+			continue
+		if not c.has_method("take_damage") or not c.has_method("is_dead"):
+			continue
+		if c.is_dead():
+			continue
+		var d: float = global_position.distance_to((c as Node3D).global_position)
+		if d < best_d:
+			best_d = d
+			nearest = c
+	if nearest != null:
+		nearest.take_damage(dmg)
+
+
+# DoT tick from a status — same nearest-part routing as the apply-damage tick.
+func _on_status_tick(_kind: int, dmg: int) -> void:
+	if _dead or dmg <= 0:
+		return
+	var nearest: Node = null
+	var best_d: float = INF
+	for c in get_children():
+		if not (c is Node3D):
+			continue
+		if not c.has_method("take_damage") or not c.has_method("is_dead"):
+			continue
+		if c.is_dead():
+			continue
+		var d: float = global_position.distance_to((c as Node3D).global_position)
+		if d < best_d:
+			best_d = d
+			nearest = c
+	if nearest != null:
+		nearest.take_damage(dmg)
 
 
 func is_dead() -> bool:
@@ -344,7 +409,10 @@ func _physics_process(delta: float) -> void:
 	# TIME_SLOW_BUBBLE compresses every per-tick value the boss reads. Slide,
 	# bob, rotate, missile timer, contact cooldown — all use dt below.
 	var slow: float = 0.25 if _slow_count > 0 else 1.0
-	var dt: float = delta * slow
+	# Status: Frozen halts everything (mult 0), Chill is 0.5. Stacks with the
+	# slow bubble.
+	var status_mult: float = _status.speed_mult() if _status != null else 1.0
+	var dt: float = delta * slow * status_mult
 	if _contact_cooldown > 0.0:
 		_contact_cooldown = max(0.0, _contact_cooldown - dt)
 
@@ -355,7 +423,7 @@ func _physics_process(delta: float) -> void:
 			# Tween drives Y; just keep velocity zeroed.
 			velocity = Vector3.ZERO
 		Phase.PHASE_2:
-			_phase2_tick(dt, slow)
+			_phase2_tick(dt, slow * status_mult)
 
 
 func _phase1_tick(delta: float) -> void:
@@ -364,10 +432,15 @@ func _phase1_tick(delta: float) -> void:
 	var target_y: float = HOVER_Y + sin(_bob_t) * BOB_AMPLITUDE
 	global_position.y = lerpf(global_position.y, target_y, clampf(delta * 4.0, 0.0, 1.0))
 	rotate_y(delta * 0.4)
-	# Periodically launch a swarm of homing missiles around the body.
+	# Periodically launch a swarm of homing missiles around the body. Shocked
+	# / Frozen suppresses the swarm spawn (no new missiles while disabled);
+	# the timer keeps ticking down so the moment the status drops the boss
+	# resumes its cycle without an extra delay.
 	_missile_timer -= delta
 	if _missile_timer <= 0.0:
-		_spawn_missile_swarm()
+		var can_attack: bool = _status == null or _status.can_attack()
+		if can_attack:
+			_spawn_missile_swarm()
 		_missile_timer = MISSILE_SWARM_INTERVAL
 
 
@@ -390,6 +463,10 @@ func _phase2_tick(delta: float, slow: float) -> void:
 
 func _apply_slam_damage(_delta: float) -> void:
 	if _contact_cooldown > 0.0:
+		return
+	# Slam contact is the boss's melee — Shocked / Frozen suppresses it just
+	# like missile firing.
+	if _status != null and not _status.can_attack():
 		return
 	# Damage everything friendly (player + decoys) caught inside the slam
 	# radius. A single cooldown tick covers all hits so the boss can't multi-hit

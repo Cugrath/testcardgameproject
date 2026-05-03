@@ -11,7 +11,7 @@ const FLAME_TIP_COLOR := Color(1.00, 0.85, 0.25)
 # sniping the room.
 @export var tick_interval: float = 0.2
 @export var tick_damage: int = 12
-@export var range_m: float = 5.0
+@export var range_m: float = 7.5
 @export var cone_half_deg: float = 30.0
 
 var _timer: float = 0.0
@@ -33,30 +33,30 @@ func apply_slow(delta_count: int) -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
-	shape.radius = 0.35
-	shape.height = 1.8
+	shape.radius = 0.525
+	shape.height = 2.7
 	col.shape = shape
-	col.position = Vector3(0, 0.9, 0)
+	col.position = Vector3(0, 1.35, 0)
 	add_child(col)
 	# Squat steel base.
 	var base := MeshInstance3D.new()
 	var base_mesh := CylinderMesh.new()
-	base_mesh.top_radius = 0.18
-	base_mesh.bottom_radius = 0.34
-	base_mesh.height = 1.2
+	base_mesh.top_radius = 0.27
+	base_mesh.bottom_radius = 0.51
+	base_mesh.height = 1.8
 	base.mesh = base_mesh
 	var base_mat := StandardMaterial3D.new()
 	base_mat.albedo_color = Color(0.22, 0.18, 0.14)
 	base_mat.metallic = 0.5
 	base_mat.roughness = 0.5
 	base.material_override = base_mat
-	base.position = Vector3(0, 0.6, 0)
+	base.position = Vector3(0, 0.9, 0)
 	add_child(base)
 	# Glowing orange orb.
 	var orb := MeshInstance3D.new()
 	var orb_mesh := SphereMesh.new()
-	orb_mesh.radius = 0.30
-	orb_mesh.height = 0.60
+	orb_mesh.radius = 0.45
+	orb_mesh.height = 0.90
 	orb.mesh = orb_mesh
 	_orb_mat = StandardMaterial3D.new()
 	_orb_mat.albedo_color = FLAME_COLOR
@@ -65,7 +65,7 @@ func _build_visuals() -> void:
 	_orb_mat.emission_energy_multiplier = 4.0
 	_orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	orb.material_override = _orb_mat
-	orb.position = Vector3(0, 1.5, 0)
+	orb.position = Vector3(0, 2.25, 0)
 	add_child(orb)
 
 
@@ -81,7 +81,7 @@ func _physics_process(delta: float) -> void:
 func _burn_tick() -> void:
 	# Pick the closest hostile to set the cone direction; that target becomes
 	# the apex axis. Then damage every hostile inside that cone.
-	var anchor: Vector3 = global_position + Vector3(0, 1.5, 0)
+	var anchor: Vector3 = global_position + Vector3(0, 2.25, 0)
 	var primary := _closest_hostile(anchor, range_m)
 	if primary == null:
 		return

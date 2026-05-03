@@ -10,4 +10,5 @@ description = "Drops 3 ammo crates. Costs 1 less."
 cost = 15
 effect_type = 4
 effect_amount = 3
+school = 0
 is_upgraded = true

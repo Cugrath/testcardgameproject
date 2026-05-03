@@ -3,7 +3,7 @@ extends StaticBody3D
 
 const BANNER_COLOR := Color(1.0, 0.85, 0.30)
 
-@export var radius: float = 8.0
+@export var radius: float = 12.0
 @export var speed_mult: float = 1.20
 @export var damage_mult: float = 1.25
 @export var fire_rate_mult: float = 1.30
@@ -23,27 +23,27 @@ func _ready() -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
-	shape.radius = 0.18
-	shape.height = 2.6
+	shape.radius = 0.27
+	shape.height = 3.9
 	col.shape = shape
-	col.position = Vector3(0, 1.3, 0)
+	col.position = Vector3(0, 1.95, 0)
 	add_child(col)
 	# Pole.
 	var pole := MeshInstance3D.new()
 	var pm := CylinderMesh.new()
-	pm.top_radius = 0.10
-	pm.bottom_radius = 0.10
-	pm.height = 2.6
+	pm.top_radius = 0.15
+	pm.bottom_radius = 0.15
+	pm.height = 3.9
 	pole.mesh = pm
 	var pole_mat := StandardMaterial3D.new()
 	pole_mat.albedo_color = Color(0.30, 0.22, 0.15)
 	pole.material_override = pole_mat
-	pole.position = Vector3(0, 1.3, 0)
+	pole.position = Vector3(0, 1.95, 0)
 	add_child(pole)
 	# Flag (yellow).
 	var flag := MeshInstance3D.new()
 	var fm := BoxMesh.new()
-	fm.size = Vector3(1.2, 0.8, 0.06)
+	fm.size = Vector3(1.8, 1.2, 0.09)
 	flag.mesh = fm
 	var flag_mat := StandardMaterial3D.new()
 	flag_mat.albedo_color = BANNER_COLOR
@@ -51,7 +51,7 @@ func _build_visuals() -> void:
 	flag_mat.emission = BANNER_COLOR
 	flag_mat.emission_energy_multiplier = 1.5
 	flag.material_override = flag_mat
-	flag.position = Vector3(0.6, 2.2, 0)
+	flag.position = Vector3(0.9, 3.3, 0)
 	add_child(flag)
 
 

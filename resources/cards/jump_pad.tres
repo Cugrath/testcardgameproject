@@ -10,4 +10,10 @@ description = "Adds a jump pad to the arena."
 cost = 15
 effect_type = 0
 effect_amount = 1
-upgraded_path = "res://resources/cards/jump_pad_plus.tres"
+school = 0
+upgraded_paths = {
+1: "res://resources/cards/jump_pad_construction.tres",
+2: "res://resources/cards/jump_pad_decor.tres",
+3: "res://resources/cards/jump_pad_gardening.tres",
+4: "res://resources/cards/jump_pad_kitchen.tres",
+}

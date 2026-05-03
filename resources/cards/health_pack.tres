@@ -10,4 +10,7 @@ description = "Drops a health pack into the arena."
 cost = 25
 effect_type = 2
 effect_amount = 1
-upgraded_path = "res://resources/cards/health_pack_plus.tres"
+school = 0
+upgraded_paths = {
+0: "res://resources/cards/health_pack_plus.tres",
+}

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"jump_pad_decor"
+display_name = "Paint Can"
+description = "Jump pad. Bouncing on it releases Purple Paint, coating nearby enemies and the floor. Painted enemies are slowed and damaged."
+cost = 40
+effect_type = 25
+effect_amount = 1
+shape_mode = 0
+cell_count = 1
+school = 2
+keywords = Array[String](["Paint"])
+is_upgraded = true

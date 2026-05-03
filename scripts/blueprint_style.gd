@@ -47,6 +47,15 @@ const RARITY_UNCOMMON: Color = Color(0.55, 1.00, 0.78)
 const RARITY_RARE: Color = Color(0.55, 0.85, 1.00)
 const RARITY_ULTRA: Color = Color(1.00, 0.65, 0.95)
 
+# Card-school accents + glyphs. School color tints the card body; glyph sits
+# in the top-left badge. Choices: triangle = scaffolding/Construction, sparkle
+# = Decor, flower = Gardening, hot-springs = Kitchen, bullet = neutral Basic.
+const SCHOOL_BASIC: Color = Color(0.92, 0.96, 1.00)
+const SCHOOL_CONSTRUCTION: Color = Color(1.00, 0.65, 0.30)
+const SCHOOL_DECOR: Color = Color(1.00, 0.55, 0.85)
+const SCHOOL_GARDENING: Color = Color(0.55, 1.00, 0.70)
+const SCHOOL_KITCHEN: Color = Color(1.00, 0.55, 0.40)
+
 const GRID_SHADER_PATH: String = "res://shaders/blueprint_grid.gdshader"
 
 
@@ -157,3 +166,23 @@ static func color_for_rarity(r: int) -> Color:
 		CardData.Rarity.RARE: return RARITY_RARE
 		CardData.Rarity.ULTRA_RARE: return RARITY_ULTRA
 	return RARITY_NORMAL
+
+
+static func color_for_school(s: int) -> Color:
+	match s:
+		CardData.School.BASIC: return SCHOOL_BASIC
+		CardData.School.CONSTRUCTION: return SCHOOL_CONSTRUCTION
+		CardData.School.DECOR: return SCHOOL_DECOR
+		CardData.School.GARDENING: return SCHOOL_GARDENING
+		CardData.School.KITCHEN: return SCHOOL_KITCHEN
+	return SCHOOL_BASIC
+
+
+static func glyph_for_school(s: int) -> String:
+	match s:
+		CardData.School.BASIC: return "•"
+		CardData.School.CONSTRUCTION: return "▲"
+		CardData.School.DECOR: return "✦"
+		CardData.School.GARDENING: return "✿"
+		CardData.School.KITCHEN: return "♨"
+	return "?"

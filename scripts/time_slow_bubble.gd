@@ -1,7 +1,7 @@
 class_name TimeSlowBubble
 extends Area3D
 
-@export var radius: float = 5.0
+@export var radius: float = 7.5
 
 
 func _ready() -> void:

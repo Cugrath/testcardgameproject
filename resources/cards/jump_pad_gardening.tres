@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"jump_pad_gardening"
+display_name = "Flower"
+description = "Jump pad with 3x3 petals. Plant — must be placed on Soil. Watered Flowers launch you higher."
+cost = 30
+effect_type = 26
+effect_amount = 1
+shape_mode = 0
+cell_count = 1
+school = 3
+keywords = Array[String](["Plants", "Soil"])
+is_upgraded = true

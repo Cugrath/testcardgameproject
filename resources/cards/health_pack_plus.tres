@@ -10,4 +10,5 @@ description = "Drops 2 health packs. Costs 1 less."
 cost = 20
 effect_type = 2
 effect_amount = 2
+school = 0
 is_upgraded = true

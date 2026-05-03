@@ -26,20 +26,20 @@ func apply_slow(delta_count: int) -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(1.0, 1.4, 1.0)
+	shape.size = Vector3(1.5, 2.1, 1.5)
 	col.shape = shape
-	col.position = Vector3(0, 0.7, 0)
+	col.position = Vector3(0, 1.05, 0)
 	add_child(col)
 	var body := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(1.0, 1.4, 1.0)
+	bm.size = Vector3(1.5, 2.1, 1.5)
 	body.mesh = bm
 	var bmat := StandardMaterial3D.new()
 	bmat.albedo_color = Color(0.85, 0.95, 0.85)
 	bmat.metallic = 0.2
 	bmat.roughness = 0.5
 	body.material_override = bmat
-	body.position = Vector3(0, 0.7, 0)
+	body.position = Vector3(0, 1.05, 0)
 	add_child(body)
 	# Cross emblem on top so it visually reads as a healer.
 	var cross_mat := StandardMaterial3D.new()
@@ -48,13 +48,13 @@ func _build_visuals() -> void:
 	cross_mat.emission = Color(0.20, 0.95, 0.45)
 	cross_mat.emission_energy_multiplier = 3.0
 	cross_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for sz in [Vector3(0.6, 0.12, 0.18), Vector3(0.18, 0.12, 0.6)]:
+	for sz in [Vector3(0.9, 0.18, 0.27), Vector3(0.27, 0.18, 0.9)]:
 		var bar := MeshInstance3D.new()
 		var bm2 := BoxMesh.new()
 		bm2.size = sz
 		bar.mesh = bm2
 		bar.material_override = cross_mat
-		bar.position = Vector3(0, 1.45, 0)
+		bar.position = Vector3(0, 2.175, 0)
 		add_child(bar)
 
 
@@ -77,5 +77,5 @@ func _fire_orb() -> void:
 	var orb = HEAL_ORB_SCRIPT.new()
 	orb.heal_amount = heal_amount
 	get_parent().add_child(orb)
-	orb.global_position = global_position + Vector3(0, 1.6, 0)
+	orb.global_position = global_position + Vector3(0, 2.4, 0)
 	orb.set_target(_player)

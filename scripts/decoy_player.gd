@@ -6,7 +6,7 @@ const DAMAGE_NUMBER_SCRIPT := preload("res://scripts/damage_number.gd")
 signal died
 
 @export var max_hp: int = 80
-@export var aggro_radius: float = 12.0
+@export var aggro_radius: float = 18.0
 
 var hp: int
 var _dead: bool = false

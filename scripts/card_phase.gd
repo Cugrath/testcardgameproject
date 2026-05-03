@@ -32,6 +32,10 @@ var _dev_grid: GridContainer
 var _undo_button: Button
 var _wave_tabs: HBoxContainer
 var _wave_tab_buttons: Array[Button] = []
+# Modal weapon-slot picker — shown when the player drops a weapon card onto
+# the grid. Two buttons (rifle slot vs shotgun slot), backdrop swallows clicks.
+var _weapon_picker: Control
+var _weapon_picker_card_index: int = -1
 
 
 func _ready() -> void:
@@ -273,7 +277,127 @@ func _glyph_for(effect_type: int) -> String:
 
 
 func _on_cell_drop(cell_pos: Vector2i, hand_index: int) -> void:
+	if hand_index < 0 or hand_index >= GameState.hand.size():
+		return
+	var card: CardData = GameState.hand[hand_index]
+	# Weapon cards open the slot-picker modal instead of queuing a normal
+	# arena modifier. Cell position is irrelevant for weapons — the player
+	# just needs SOMEWHERE to drop the card so we know they meant to play it.
+	if card != null and card.is_weapon_card():
+		_open_weapon_picker(hand_index)
+		return
 	GameState.play_card_at(hand_index, cell_pos, _drag_direction)
+
+
+# Modal slot picker — Rifle Slot / Shotgun Slot / Cancel. Shows the current
+# weapon name in each slot so the player knows what they're replacing.
+func _open_weapon_picker(card_index: int) -> void:
+	_weapon_picker_card_index = card_index
+	if _weapon_picker == null:
+		_build_weapon_picker()
+	_refresh_weapon_picker()
+	_weapon_picker.visible = true
+
+
+func _build_weapon_picker() -> void:
+	_weapon_picker = Control.new()
+	_weapon_picker.name = "WeaponPicker"
+	_weapon_picker.anchor_right = 1.0
+	_weapon_picker.anchor_bottom = 1.0
+	_weapon_picker.mouse_filter = Control.MOUSE_FILTER_STOP
+	_weapon_picker.visible = false
+	add_child(_weapon_picker)
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.02, 0.08, 0.20, 0.85)
+	backdrop.anchor_right = 1.0
+	backdrop.anchor_bottom = 1.0
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_weapon_picker.add_child(backdrop)
+	var center := CenterContainer.new()
+	center.anchor_right = 1.0
+	center.anchor_bottom = 1.0
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_picker.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(640, 280)
+	BlueprintStyle.style_panel(panel)
+	center.add_child(panel)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 24)
+	margin.add_theme_constant_override("margin_top", 24)
+	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_bottom", 24)
+	panel.add_child(margin)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 16)
+	margin.add_child(vbox)
+	var title := Label.new()
+	title.text = "Replace Which Weapon?"
+	title.add_theme_font_size_override("font_size", 24)
+	BlueprintStyle.style_label(title, BlueprintStyle.TEXT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(title)
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 12)
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(hbox)
+	var rifle_btn := Button.new()
+	rifle_btn.name = "RifleBtn"
+	rifle_btn.custom_minimum_size = Vector2(220, 80)
+	BlueprintStyle.style_button(rifle_btn, BlueprintStyle.ACCENT)
+	rifle_btn.pressed.connect(_on_weapon_picker_picked.bind(GameState.WEAPON_SLOT_RIFLE))
+	hbox.add_child(rifle_btn)
+	var shotgun_btn := Button.new()
+	shotgun_btn.name = "ShotgunBtn"
+	shotgun_btn.custom_minimum_size = Vector2(220, 80)
+	BlueprintStyle.style_button(shotgun_btn, BlueprintStyle.ACCENT)
+	shotgun_btn.pressed.connect(_on_weapon_picker_picked.bind(GameState.WEAPON_SLOT_SHOTGUN))
+	hbox.add_child(shotgun_btn)
+	var cancel_btn := Button.new()
+	cancel_btn.text = "Cancel"
+	cancel_btn.custom_minimum_size = Vector2(180, 40)
+	BlueprintStyle.style_button(cancel_btn)
+	cancel_btn.pressed.connect(_close_weapon_picker)
+	var cancel_row := HBoxContainer.new()
+	cancel_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cancel_row.add_child(cancel_btn)
+	vbox.add_child(cancel_row)
+
+
+func _refresh_weapon_picker() -> void:
+	if _weapon_picker == null:
+		return
+	var rifle_btn: Button = _weapon_picker.get_node_or_null("CenterContainer/PanelContainer/MarginContainer/VBoxContainer/HBoxContainer/RifleBtn") as Button
+	var shotgun_btn: Button = _weapon_picker.get_node_or_null("CenterContainer/PanelContainer/MarginContainer/VBoxContainer/HBoxContainer/ShotgunBtn") as Button
+	if rifle_btn == null or shotgun_btn == null:
+		return
+	rifle_btn.text = "Slot 1 (LMB)\n%s" % _weapon_label_for_slot(GameState.WEAPON_SLOT_RIFLE)
+	shotgun_btn.text = "Slot 2 (RMB)\n%s" % _weapon_label_for_slot(GameState.WEAPON_SLOT_SHOTGUN)
+
+
+# Display name of whatever weapon currently fills `slot`. Default = Rifle/Shotgun.
+func _weapon_label_for_slot(slot: int) -> String:
+	var override: int = GameState.rifle_slot_override if slot == GameState.WEAPON_SLOT_RIFLE else GameState.shotgun_slot_override
+	if override == 0:
+		return "Rifle" if slot == GameState.WEAPON_SLOT_RIFLE else "Shotgun"
+	match override:
+		CardData.EffectType.NAIL_GUN: return "Nail Gun"
+		CardData.EffectType.SPRAY_PAINT: return "Spray Paint"
+		CardData.EffectType.WATERING_CAN: return "Watering Can"
+		CardData.EffectType.BLOW_TORCH: return "Blow Torch"
+	return "?"
+
+
+func _on_weapon_picker_picked(slot: int) -> void:
+	if _weapon_picker_card_index >= 0:
+		GameState.play_weapon_card(_weapon_picker_card_index, slot)
+	_close_weapon_picker()
+
+
+func _close_weapon_picker() -> void:
+	_weapon_picker_card_index = -1
+	if _weapon_picker != null:
+		_weapon_picker.visible = false
 
 
 func _notification(what: int) -> void:
@@ -460,7 +584,7 @@ func _build_dev_panel() -> void:
 	vbox.add_child(scroll)
 
 	_dev_grid = GridContainer.new()
-	_dev_grid.columns = 5
+	_dev_grid.columns = 4
 	_dev_grid.add_theme_constant_override("h_separation", 12)
 	_dev_grid.add_theme_constant_override("v_separation", 12)
 	_dev_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -485,20 +609,20 @@ func _populate_dev_panel() -> void:
 	for child in _dev_grid.get_children():
 		child.queue_free()
 	var cards: Array[CardData] = []
-	# Include both base + upgraded variants so testers can grab any card.
+	# Include base + every school upgrade variant so testers can grab anything.
 	var seen: Dictionary = {}
 	for p in GameState.REWARD_CARD_PATHS:
 		var res := load(p)
 		if res is CardData and not seen.has(p):
 			cards.append(res)
 			seen[p] = true
-			# Pull in the +variant if the base has one wired up.
 			var base: CardData = res as CardData
-			if not base.upgraded_path.is_empty() and not seen.has(base.upgraded_path):
-				var up_res := load(base.upgraded_path)
-				if up_res is CardData:
-					cards.append(up_res)
-					seen[base.upgraded_path] = true
+			for up_path in base.upgraded_paths.values():
+				if up_path is String and not up_path.is_empty() and not seen.has(up_path):
+					var up_res := load(up_path)
+					if up_res is CardData:
+						cards.append(up_res)
+						seen[up_path] = true
 	cards.sort_custom(func(a: CardData, b: CardData) -> bool: return a.display_name < b.display_name)
 	for card in cards:
 		var col := VBoxContainer.new()
@@ -681,7 +805,7 @@ func _build_deck_viewer() -> void:
 	vbox.add_child(scroll)
 
 	_deck_grid = GridContainer.new()
-	_deck_grid.columns = 5
+	_deck_grid.columns = 4
 	_deck_grid.add_theme_constant_override("h_separation", 12)
 	_deck_grid.add_theme_constant_override("v_separation", 12)
 	_deck_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL

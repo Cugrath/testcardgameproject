@@ -24,12 +24,12 @@ func _ready() -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(0.7, 0.7, 0.7)
+	shape.size = Vector3(1.05, 1.05, 1.05)
 	col.shape = shape
 	add_child(col)
 	var mesh := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(0.7, 0.7, 0.7)
+	box.size = Vector3(1.05, 1.05, 1.05)
 	mesh.mesh = box
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = _color_for_type()

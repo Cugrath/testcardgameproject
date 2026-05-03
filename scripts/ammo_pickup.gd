@@ -3,9 +3,9 @@ extends Area3D
 
 const RIFLE_COLOR := Color(1.0, 0.92, 0.45)
 const SHOTGUN_COLOR := Color(1.0, 0.55, 0.40)
-const ATTRACT_RANGE: float = 10.0
-const ATTRACT_SPEED_MIN: float = 6.0
-const ATTRACT_SPEED_MAX: float = 22.0
+const ATTRACT_RANGE: float = 15.0
+const ATTRACT_SPEED_MIN: float = 9.0
+const ATTRACT_SPEED_MAX: float = 33.0
 const FLOAT_FREQ: float = 4.0
 const FLOAT_AMPLITUDE: float = 0.08
 # Minimum clearance above whatever floor sits below us. Without this the
@@ -52,12 +52,12 @@ func _ready() -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := SphereShape3D.new()
-	shape.radius = 0.55
+	shape.radius = 0.825
 	col.shape = shape
 	add_child(col)
 	var mesh := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(0.30, 0.30, 0.30)
+	box.size = Vector3(0.45, 0.45, 0.45)
 	mesh.mesh = box
 	_mat = StandardMaterial3D.new()
 	var color := RIFLE_COLOR if kind == Kind.RIFLE else SHOTGUN_COLOR
@@ -136,11 +136,18 @@ func _on_body_entered(body: Node) -> void:
 		return
 	if body == null or not body.is_in_group("player"):
 		return
-	if not body.has_method("add_ammo"):
-		return
-	if kind == Kind.RIFLE:
-		body.add_ammo(rifle_amount, 0)
-	else:
-		body.add_ammo(0, shotgun_amount)
+	# Ammo drops now top up EVERY equipped weapon's pool by 3 (rifle, shotgun,
+	# and any of the 4 swap weapons) so swap-weapon players don't starve. The
+	# original kind/amount fields are kept for save-compat but the pickup
+	# always grants the all-pool amount on collect.
+	if body.has_method("add_ammo_all"):
+		body.add_ammo_all(3)
+	elif body.has_method("add_ammo"):
+		# Pre-add_ammo_all fallback — should never hit in practice now that
+		# the player exposes add_ammo_all unconditionally.
+		if kind == Kind.RIFLE:
+			body.add_ammo(rifle_amount, 0)
+		else:
+			body.add_ammo(0, shotgun_amount)
 	_consumed = true
 	queue_free()

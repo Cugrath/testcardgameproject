@@ -1881,12 +1881,16 @@ func _set_preview_card(card: CardData) -> void:
 		_preview_upgraded_slot.add_child(_preview_upgraded_view)
 	# Always set the base.
 	_preview_base_view.set_card(card, -1)
-	# Upgraded — only if the card has an upgraded path.
+	# Upgraded — show the first available school upgrade (if any). Cards with
+	# multiple school upgrades pick one arbitrarily here; the upgrade UI is the
+	# place to compare all of them side-by-side.
 	var upgraded: CardData = null
-	if card.upgraded_path != null and not card.upgraded_path.is_empty():
-		var res := load(card.upgraded_path)
-		if res is CardData:
-			upgraded = res
+	for up_path in card.upgraded_paths.values():
+		if up_path is String and not up_path.is_empty():
+			var res := load(up_path)
+			if res is CardData:
+				upgraded = res
+				break
 	if upgraded != null:
 		_preview_upgraded_view.visible = true
 		_preview_upgraded_view.set_card(upgraded, -1)
@@ -2058,7 +2062,7 @@ func _open_remove_overlay(remove_item: Node3D) -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = 5
+	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 12)
 	scroll.add_child(grid)
@@ -2215,15 +2219,17 @@ func _build_card_preview_overlay() -> void:
 	_preview_overlay = Control.new()
 	_preview_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_preview_overlay.visible = false
-	# Anchored at the right side of the screen, vertically centered.
+	# Anchored at the right side of the screen, vertically centered. Width
+	# fits two standardized 180-wide cards side-by-side with margin + 6px
+	# separation; height fits the 300-tall card plus the title row.
 	_preview_overlay.anchor_left = 1.0
 	_preview_overlay.anchor_top = 0.5
 	_preview_overlay.anchor_right = 1.0
 	_preview_overlay.anchor_bottom = 0.5
-	_preview_overlay.offset_left = -360.0
-	_preview_overlay.offset_top = -200.0
+	_preview_overlay.offset_left = -416.0
+	_preview_overlay.offset_top = -180.0
 	_preview_overlay.offset_right = -16.0
-	_preview_overlay.offset_bottom = 200.0
+	_preview_overlay.offset_bottom = 180.0
 	_ui.add_child(_preview_overlay)
 	var panel := PanelContainer.new()
 	panel.name = "Panel"
@@ -2261,10 +2267,10 @@ func _build_card_preview_overlay() -> void:
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	vbox.add_child(hbox)
 	_preview_base_slot = PanelContainer.new()
-	_preview_base_slot.custom_minimum_size = Vector2(150, 220)
+	_preview_base_slot.custom_minimum_size = Vector2(180, 300)
 	hbox.add_child(_preview_base_slot)
 	_preview_upgraded_slot = PanelContainer.new()
-	_preview_upgraded_slot.custom_minimum_size = Vector2(150, 220)
+	_preview_upgraded_slot.custom_minimum_size = Vector2(180, 300)
 	hbox.add_child(_preview_upgraded_slot)
 
 

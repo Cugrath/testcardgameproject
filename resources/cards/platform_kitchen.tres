@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"platform_kitchen"
+display_name = "Kitchen Island"
+description = "Walkable counter. When you land on it, every Food consumable in the room flies to you."
+cost = 40
+effect_type = 23
+effect_amount = 1
+shape_mode = 1
+cell_count = 2
+school = 4
+keywords = Array[String](["Fruit", "Meat", "Veggies"])
+is_upgraded = true

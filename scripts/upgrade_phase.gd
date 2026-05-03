@@ -83,7 +83,7 @@ func _build_ui() -> void:
 	vbox.add_child(scroll)
 
 	_grid = GridContainer.new()
-	_grid.columns = 5
+	_grid.columns = 4
 	_grid.add_theme_constant_override("h_separation", 12)
 	_grid.add_theme_constant_override("v_separation", 12)
 	scroll.add_child(_grid)
@@ -100,33 +100,58 @@ func _populate() -> void:
 		var view := CARD_SCENE.instantiate()
 		col.add_child(view)
 		view.set_card(card, -1)
+		_add_upgrade_buttons(col, card)
+
+
+# One row of buttons per card — each non-empty entry in upgraded_paths gets
+# its own school-tinted button. Already-upgraded or no-upgrade cards still
+# get a single disabled label so the layout reads cleanly.
+func _add_upgrade_buttons(col: VBoxContainer, card: CardData) -> void:
+	if card.is_upgraded:
+		var lbl := Button.new()
+		lbl.text = "Already Upgraded"
+		lbl.disabled = true
+		lbl.custom_minimum_size = Vector2(180, 32)
+		BlueprintStyle.style_button(lbl, BlueprintStyle.NODE_UPGRADE)
+		col.add_child(lbl)
+		return
+	if not card.has_upgrades():
+		var lbl := Button.new()
+		lbl.text = "No Upgrade"
+		lbl.disabled = true
+		lbl.custom_minimum_size = Vector2(180, 32)
+		BlueprintStyle.style_button(lbl, BlueprintStyle.NODE_UPGRADE)
+		col.add_child(lbl)
+		return
+	# One button per available school upgrade. Sorted by school enum order so
+	# the buttons align across cards.
+	var schools: Array = card.upgraded_paths.keys()
+	schools.sort()
+	for s in schools:
+		var path: String = card.upgraded_paths[s]
+		if path is String and path.is_empty():
+			continue
 		var btn := Button.new()
-		var has_path: bool = not card.upgraded_path.is_empty()
-		var upgradable: bool = not card.is_upgraded and has_path
-		if upgradable:
-			btn.text = "Upgrade"
-		elif card.is_upgraded:
-			btn.text = "Already Upgraded"
-		else:
-			btn.text = "No Upgrade"
-		btn.disabled = not upgradable
-		btn.custom_minimum_size = Vector2(140, 32)
-		BlueprintStyle.style_button(btn, BlueprintStyle.NODE_UPGRADE)
-		btn.pressed.connect(_on_upgrade.bind(card))
+		btn.text = "%s %s" % [BlueprintStyle.glyph_for_school(s), CardData.school_name(s)]
+		btn.custom_minimum_size = Vector2(180, 32)
+		BlueprintStyle.style_button(btn, BlueprintStyle.color_for_school(s))
+		btn.pressed.connect(_on_upgrade.bind(card, s))
 		col.add_child(btn)
 
 
-func _on_upgrade(card: CardData) -> void:
+func _on_upgrade(card: CardData, target_school: int) -> void:
 	if _resolved:
 		return
-	# Open a preview modal showing base vs upgraded so the player can confirm.
-	var upgraded_res := load(card.upgraded_path)
+	var path: String = card.upgrade_path_for(target_school)
+	if path.is_empty():
+		return
+	var upgraded_res := load(path)
 	if not (upgraded_res is CardData):
 		return
-	_open_preview(card, upgraded_res as CardData)
+	_open_preview(card, upgraded_res as CardData, target_school)
 
 
-func _open_preview(base: CardData, upgraded: CardData) -> void:
+func _open_preview(base: CardData, upgraded: CardData, target_school: int) -> void:
 	var overlay := Control.new()
 	_full_rect(overlay)
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -156,9 +181,12 @@ func _open_preview(base: CardData, upgraded: CardData) -> void:
 	vbox.add_theme_constant_override("separation", 22)
 	margin.add_child(vbox)
 	var title := Label.new()
-	title.text = "Confirm Upgrade?"
+	title.text = "Confirm Upgrade — %s %s?" % [
+		BlueprintStyle.glyph_for_school(target_school),
+		CardData.school_name(target_school),
+	]
 	title.add_theme_font_size_override("font_size", 28)
-	BlueprintStyle.style_label(title, BlueprintStyle.TEXT)
+	BlueprintStyle.style_label(title, BlueprintStyle.color_for_school(target_school))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
@@ -171,7 +199,7 @@ func _open_preview(base: CardData, upgraded: CardData) -> void:
 	var arrow := Label.new()
 	arrow.text = "→"
 	arrow.add_theme_font_size_override("font_size", 48)
-	BlueprintStyle.style_label(arrow, BlueprintStyle.NODE_UPGRADE)
+	BlueprintStyle.style_label(arrow, BlueprintStyle.color_for_school(target_school))
 	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	compare_row.add_child(arrow)
 
@@ -190,8 +218,8 @@ func _open_preview(base: CardData, upgraded: CardData) -> void:
 	var confirm_btn := Button.new()
 	confirm_btn.text = "Confirm Upgrade"
 	confirm_btn.custom_minimum_size = Vector2(220, 44)
-	BlueprintStyle.style_button(confirm_btn, BlueprintStyle.SUCCESS)
-	confirm_btn.pressed.connect(_confirm_upgrade.bind(base, overlay))
+	BlueprintStyle.style_button(confirm_btn, BlueprintStyle.color_for_school(target_school))
+	confirm_btn.pressed.connect(_confirm_upgrade.bind(base, target_school, overlay))
 	btn_row.add_child(confirm_btn)
 
 
@@ -211,11 +239,11 @@ func _make_preview_column(label_text: String, card: CardData) -> Control:
 	return col
 
 
-func _confirm_upgrade(base: CardData, overlay: Control) -> void:
+func _confirm_upgrade(base: CardData, target_school: int, overlay: Control) -> void:
 	if _resolved:
 		overlay.queue_free()
 		return
-	if not GameState.upgrade_card(base):
+	if not GameState.upgrade_card(base, target_school):
 		overlay.queue_free()
 		return
 	_resolved = true

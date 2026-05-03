@@ -14,14 +14,14 @@ func _ready() -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := SphereShape3D.new()
-	shape.radius = 2.0
+	shape.radius = 3.0
 	col.shape = shape
 	add_child(col)
 
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 0.55
-	torus.outer_radius = 0.85
+	torus.inner_radius = 0.825
+	torus.outer_radius = 1.275
 	ring.mesh = torus
 	ring.rotation = Vector3(PI / 2.0, 0, 0)
 	_hook_mat = StandardMaterial3D.new()
@@ -43,7 +43,7 @@ func _build_visuals() -> void:
 	_label.no_depth_test = true
 	_label.fixed_size = true
 	_label.pixel_size = 0.0015
-	_label.position = Vector3(0, 0.9, 0)
+	_label.position = Vector3(0, 1.35, 0)
 	_label.visible = false
 	add_child(_label)
 

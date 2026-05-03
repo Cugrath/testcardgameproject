@@ -6,37 +6,37 @@ signal hp_changed(hp: int, max_hp: int)
 signal ammo_changed
 signal damaged(amount: int, source_pos: Vector3)
 
-@export var speed: float = 8.0
-@export var jump_velocity: float = 8.57
+@export var speed: float = 12.0
+@export var jump_velocity: float = 12.86
 @export var gravity: float = 22.0
 @export var mouse_sensitivity: float = 0.003
 @export var max_hp: int = 100
 @export var max_jumps: int = 2
 @export var melee_damage: int = 40
-@export var melee_range: float = 4.5
+@export var melee_range: float = 6.75
 @export var melee_cone_half_angle_deg: float = 45.0
 @export var melee_cooldown: float = 0.4
-@export var knockback_speed: float = 6.0
+@export var knockback_speed: float = 9.0
 @export var knockback_lockout: float = 0.18
 @export var jump_cut_multiplier: float = 0.5
 
-@export var grapple_speed: float = 30.0
+@export var grapple_speed: float = 45.0
 @export var grapple_lockout: float = 0.4
-@export var grapple_range: float = 50.0
-@export var grapple_arrive_distance: float = 1.5
-@export var grapple_above_offset: float = 2.0
+@export var grapple_range: float = 75.0
+@export var grapple_arrive_distance: float = 2.25
+@export var grapple_above_offset: float = 3.0
 
-@export var dash_speed: float = 28.0
+@export var dash_speed: float = 42.0
 @export var dash_duration: float = 0.18
 @export var dash_cooldown: float = 0.8
 @export var dash_jump_speed_mult: float = 1.4
 @export var dash_jump_extend_to: float = 0.35
 
-@export var wallrun_climb_speed: float = 1.5
-@export var wallrun_min_speed: float = 4.0
-@export var wallrun_check_distance: float = 0.7
+@export var wallrun_climb_speed: float = 2.25
+@export var wallrun_min_speed: float = 6.0
+@export var wallrun_check_distance: float = 1.05
 @export var wallrun_camera_tilt_deg: float = 10.0
-@export var walljump_push_speed: float = 6.0
+@export var walljump_push_speed: float = 9.0
 @export var wallrun_cooldown: float = 0.3
 
 @export var fov_dash_boost: float = 22.0
@@ -89,7 +89,7 @@ const MELEE_TRACER_COLOR := Color(0.6, 0.9, 1.0)
 const MELEE_TRACER_THICK: float = 0.18
 const MELEE_TRACER_LIFETIME: float = 0.12
 const MELEE_TRACER_ENERGY: float = 5.0
-const SHOT_RANGE: float = 100.0
+const SHOT_RANGE: float = 150.0
 
 var hp: int
 var rifle_ammo: int
@@ -117,6 +117,42 @@ var _default_fov: float = 75.0
 var _grabber: Node = null
 var _grab_timer: float = 0.0
 var _banner_damage_mult: float = 1.0
+# Food consumable buffs. Meat → damage buff, Veggies → speed buff, Fruit →
+# instant heal. Each buff has a remaining-seconds timer; on activation the
+# stat scales by FOOD_*_MULT, on expiry it reverts. Re-application refreshes
+# the timer without re-applying the multiplier.
+#
+# Cook Up tier system: each buff carries a tier (0..3). Higher tier wins on
+# apply (replaces). Same tier refreshes duration. Lower tier extends
+# remaining duration by 50% of the lower tier's full duration (capped at the
+# active higher tier's max). Damage AND duration both scale by
+# FOOD_BUFF_TIER_MULT per tier.
+const FOOD_DAMAGE_MULT: float = 1.5
+const FOOD_SPEED_MULT: float = 1.5
+const FOOD_BUFF_DURATION: float = 8.0
+const FOOD_BUFF_TIER_MULT: float = 1.25
+const FRUIT_HEAL_AMOUNT: int = 25
+var _damage_buff_mult: float = 1.0
+var _damage_buff_remaining: float = 0.0
+var _damage_buff_tier: int = 0
+var _damage_buff_max_duration: float = FOOD_BUFF_DURATION
+var _speed_buff_active: bool = false
+var _speed_buff_remaining: float = 0.0
+var _speed_buff_tier: int = 0
+var _speed_buff_max_duration: float = FOOD_BUFF_DURATION
+var _speed_buff_applied_mult: float = 1.0
+# Red Paint feng shui buff — every painted enemy + red_paint_surface in the
+# scene contributes 5% to player movement + attack speed, capped at 100%.
+# Recomputed on a tight interval (cheap — group iteration only).
+const FENG_SHUI_PER_INSTANCE: float = 0.05
+const FENG_SHUI_MAX: float = 1.0
+const FENG_SHUI_REFRESH_INTERVAL: float = 0.25
+var _feng_shui_mult: float = 1.0
+var _feng_shui_timer: float = 0.0
+var _feng_shui_speed_base: float = 0.0  # snapshotted at apply, restored at clear
+var _feng_shui_rifle_cd_base: float = 0.0
+var _feng_shui_shotgun_cd_base: float = 0.0
+var _feng_shui_active: bool = false
 # Set by VictorySequence during the post-fight rapture. Disables input, gravity,
 # and physics-y movement; allows the sequence to set velocity directly so the
 # player floats upward through move_and_slide.
@@ -361,6 +397,8 @@ func _physics_process(delta: float) -> void:
 		_dash_timer -= delta
 	if _wallrun_cooldown_timer > 0.0:
 		_wallrun_cooldown_timer -= delta
+	_tick_food_buffs(delta)
+	_tick_feng_shui(delta)
 
 	# Rapture override — VictorySequence sets velocity each frame, we just
 	# move + render. No input, no gravity, no grab-handling.
@@ -633,8 +671,16 @@ func _try_grapple() -> void:
 
 
 func _fire_rifle() -> void:
-	# Per-fight weapon overrides — set by the GRENADE_LAUNCHER / TESLA_RIFLE
-	# cards. Each routes the rifle button to its alternate fire path.
+	# New slot-override system — Nail Gun / Spray Paint / Watering Can /
+	# Blow Torch can each occupy the rifle slot. Checked before the legacy
+	# single-flag weapons so a play during a tesla-rifle fight properly
+	# replaces it.
+	match GameState.rifle_slot_override:
+		CardData.EffectType.NAIL_GUN: _fire_nail_gun(WEAPON_FIRE_RIFLE_SLOT); return
+		CardData.EffectType.SPRAY_PAINT: _fire_spray_paint(WEAPON_FIRE_RIFLE_SLOT); return
+		CardData.EffectType.WATERING_CAN: _fire_watering_can(WEAPON_FIRE_RIFLE_SLOT); return
+		CardData.EffectType.BLOW_TORCH: _fire_blow_torch(WEAPON_FIRE_RIFLE_SLOT); return
+	# Legacy per-fight weapon overrides — GRENADE_LAUNCHER / TESLA_RIFLE.
 	if GameState.grenade_launcher_active:
 		_fire_grenade()
 		return
@@ -649,7 +695,7 @@ func _fire_rifle() -> void:
 	_kick_gun(0.04, 0.05)
 	var aim_from := camera.global_position
 	var forward := -camera.global_transform.basis.z
-	var hit_point := _hitscan(aim_from, forward, rifle_damage)
+	var hit_point := _hitscan(aim_from, forward, int(round(rifle_damage * _damage_buff_mult)))
 	_spawn_tracer(_muzzle_world_pos(), hit_point, PLAYER_TRACER_COLOR)
 
 
@@ -685,7 +731,7 @@ func _fire_grenade() -> void:
 	var pitch_rad := deg_to_rad(GRENADE_PITCH_DEG)
 	var launch_dir: Vector3 = (forward * cos(pitch_rad) + Vector3.UP * sin(pitch_rad)).normalized()
 	var grenade = GRENADE_PROJECTILE_SCRIPT.new()
-	grenade.damage = int(round(GameState.grenade_launcher_damage * _banner_damage_mult))
+	grenade.damage = int(round(GameState.grenade_launcher_damage * _banner_damage_mult * _damage_buff_mult))
 	grenade.blast_radius = GameState.grenade_launcher_blast_radius
 	get_tree().current_scene.add_child(grenade)
 	grenade.global_position = _muzzle_world_pos()
@@ -713,14 +759,19 @@ func _fire_tesla_beam() -> void:
 		ammo_changed.emit()
 	var aim_from := camera.global_position
 	var forward := -camera.global_transform.basis.z
-	var dmg: int = int(round(GameState.tesla_rifle_damage * _banner_damage_mult * GameState.electric_damage_mult))
+	var dmg: int = int(round(GameState.tesla_rifle_damage * _banner_damage_mult * GameState.electric_damage_mult * _damage_buff_mult))
 	var hit_point := _hitscan(aim_from, forward, dmg)
 	_spawn_tracer(_muzzle_world_pos(), hit_point, TESLA_BEAM_TRACER_COLOR, 0.08, 0.04, 5.0)
 
 
 func _fire_shotgun() -> void:
-	# Per-fight weapon override: FLAMETHROWER card replaces the shotgun for the
-	# duration of the fight, routing RMB to a continuous cone-of-fire spray.
+	# New slot-override system — see _fire_rifle for the full design.
+	match GameState.shotgun_slot_override:
+		CardData.EffectType.NAIL_GUN: _fire_nail_gun(WEAPON_FIRE_SHOTGUN_SLOT); return
+		CardData.EffectType.SPRAY_PAINT: _fire_spray_paint(WEAPON_FIRE_SHOTGUN_SLOT); return
+		CardData.EffectType.WATERING_CAN: _fire_watering_can(WEAPON_FIRE_SHOTGUN_SLOT); return
+		CardData.EffectType.BLOW_TORCH: _fire_blow_torch(WEAPON_FIRE_SHOTGUN_SLOT); return
+	# Legacy per-fight weapon override: FLAMETHROWER card replaces the shotgun.
 	if GameState.flamethrower_active:
 		_fire_flamethrower()
 		return
@@ -737,13 +788,13 @@ func _fire_shotgun() -> void:
 	var up := cam_basis.y
 	var half_angle := deg_to_rad(shotgun_half_angle_deg)
 	var tracer_from := _muzzle_world_pos()
-	var center_hit := _hitscan(aim_from, forward, shotgun_damage_per_pellet, 0.25)
+	var center_hit := _hitscan(aim_from, forward, int(round(shotgun_damage_per_pellet * _damage_buff_mult)), 0.25)
 	_spawn_tracer(tracer_from, center_hit, SHOTGUN_TRACER_COLOR, 0.05, 0.05, 4.0)
 	for i in shotgun_pellets:
 		var theta := randf() * TAU
 		var r := tan(half_angle) * sqrt(randf())
 		var dir := (forward + right * cos(theta) * r + up * sin(theta) * r).normalized()
-		var hit_point := _hitscan(aim_from, dir, shotgun_damage_per_pellet, 0.25)
+		var hit_point := _hitscan(aim_from, dir, int(round(shotgun_damage_per_pellet * _damage_buff_mult)), 0.25)
 		_spawn_tracer(tracer_from, hit_point, SHOTGUN_TRACER_COLOR, 0.05, 0.05, 4.0)
 
 
@@ -768,7 +819,7 @@ func _fire_flamethrower() -> void:
 	# Dot-product cone test: precompute cos once instead of calling acos
 	# (via angle_to) on every enemy, every tick.
 	var cos_half: float = cos(deg_to_rad(cone_half_deg))
-	var dmg: int = int(round(GameState.flamethrower_damage * GameState.fire_damage_mult * _banner_damage_mult))
+	var dmg: int = int(round(GameState.flamethrower_damage * GameState.fire_damage_mult * _banner_damage_mult * _damage_buff_mult))
 	for enemy in get_tree().get_nodes_in_group("hostile_enemy"):
 		if not is_instance_valid(enemy):
 			continue
@@ -790,9 +841,9 @@ func _fire_flamethrower() -> void:
 	burst.setup(_muzzle_world_pos(), forward, range_m, cone_half_deg)
 
 
-func _hitscan(from: Vector3, dir: Vector3, damage: int, impact_scale: float = 0.5) -> Vector3:
+func _hitscan(from: Vector3, dir: Vector3, damage: int, impact_scale: float = 0.5, max_range: float = SHOT_RANGE) -> Vector3:
 	var space := get_world_3d().direct_space_state
-	var endpoint := from + dir * SHOT_RANGE
+	var endpoint := from + dir * max_range
 	var query := PhysicsRayQueryParameters3D.create(from, endpoint)
 	query.exclude = [self]
 	query.collide_with_areas = true
@@ -853,7 +904,7 @@ func _melee() -> void:
 			continue
 		if forward.angle_to(diff / dist) > cone_half:
 			continue
-		c.take_damage(melee_damage)
+		c.take_damage(int(round(melee_damage * _damage_buff_mult)))
 	_spawn_melee_slash(origin, forward, right, cone_half)
 
 
@@ -893,10 +944,352 @@ func heal(amount: int) -> void:
 	hp_changed.emit(hp, max_hp)
 
 
+# --- Food consumable buffs (applied by Meat / Veggies / Fruit pickups) -------
+# Tier rules: higher tier wins (replaces); same tier refreshes; lower tier
+# adds 50% of its OWN max duration to the active buff's remaining (capped at
+# the active buff's max). Both damage strength and duration scale by
+# FOOD_BUFF_TIER_MULT per tier.
+
+func _tier_duration(tier: int) -> float:
+	return FOOD_BUFF_DURATION * pow(FOOD_BUFF_TIER_MULT, float(tier))
+
+
+func _tier_mult(base: float, tier: int) -> float:
+	return base * pow(FOOD_BUFF_TIER_MULT, float(tier))
+
+
+func apply_meat_buff(tier: int = 0) -> void:
+	var new_mult: float = _tier_mult(FOOD_DAMAGE_MULT, tier)
+	var new_max: float = _tier_duration(tier)
+	if _damage_buff_remaining <= 0.0 or tier > _damage_buff_tier:
+		_damage_buff_tier = tier
+		_damage_buff_mult = new_mult
+		_damage_buff_max_duration = new_max
+		_damage_buff_remaining = new_max
+	elif tier == _damage_buff_tier:
+		_damage_buff_remaining = _damage_buff_max_duration
+	else:
+		# Lower tier — extends remaining by 50% of THIS tier's full duration,
+		# capped at the active buff's max.
+		_damage_buff_remaining = min(_damage_buff_max_duration, _damage_buff_remaining + new_max * 0.5)
+
+
+func apply_veggie_buff(tier: int = 0) -> void:
+	var new_mult: float = _tier_mult(FOOD_SPEED_MULT, tier)
+	var new_max: float = _tier_duration(tier)
+	if not _speed_buff_active or tier > _speed_buff_tier:
+		# Replace — first divide off any old multiplier so the new one stacks
+		# clean, then apply the new one.
+		if _speed_buff_active:
+			speed /= _speed_buff_applied_mult
+		speed *= new_mult
+		_speed_buff_applied_mult = new_mult
+		_speed_buff_active = true
+		_speed_buff_tier = tier
+		_speed_buff_max_duration = new_max
+		_speed_buff_remaining = new_max
+	elif tier == _speed_buff_tier:
+		_speed_buff_remaining = _speed_buff_max_duration
+	else:
+		_speed_buff_remaining = min(_speed_buff_max_duration, _speed_buff_remaining + new_max * 0.5)
+
+
+func apply_fruit_heal(tier: int = 0) -> void:
+	# Fruit doesn't have a duration to extend — tier just scales the heal.
+	heal(int(round(FRUIT_HEAL_AMOUNT * _tier_mult(1.0, tier))))
+
+
+func _tick_food_buffs(delta: float) -> void:
+	if _damage_buff_remaining > 0.0:
+		_damage_buff_remaining -= delta
+		if _damage_buff_remaining <= 0.0:
+			_damage_buff_mult = 1.0
+			_damage_buff_tier = 0
+	if _speed_buff_active:
+		_speed_buff_remaining -= delta
+		if _speed_buff_remaining <= 0.0:
+			speed /= _speed_buff_applied_mult
+			_speed_buff_applied_mult = 1.0
+			_speed_buff_active = false
+			_speed_buff_tier = 0
+
+
+# Multiplier applied to outgoing damage. Used by every damage path so the meat
+# buff scales melee/rifle/grenade/tesla/flame uniformly.
+func damage_buff_mult() -> float:
+	return _damage_buff_mult
+
+
+# --- Feng Shui (Red Paint) buff ---------------------------------------------
+# Counts every enemy currently afflicted with RED_PAINT + every red_paint_surface
+# in the scene; each contributes 5% to movement + attack speed. Capped at 100%
+# (i.e. up to 20 painted instances). Buff state is cached and only re-applied
+# when the multiplier shifts so we don't stomp speed on every tick.
+
+func _tick_feng_shui(delta: float) -> void:
+	_feng_shui_timer -= delta
+	if _feng_shui_timer > 0.0:
+		return
+	_feng_shui_timer = FENG_SHUI_REFRESH_INTERVAL
+	var count: int = _count_feng_shui_instances()
+	var stack_pct: float = clampf(float(count) * FENG_SHUI_PER_INSTANCE, 0.0, FENG_SHUI_MAX)
+	var new_mult: float = 1.0 + stack_pct
+	if absf(new_mult - _feng_shui_mult) < 0.001:
+		return
+	_apply_feng_shui_mult(new_mult)
+
+
+# Painted enemies = anything in hostile_enemy with RED_PAINT status. Painted
+# surfaces live in red_paint_surface group. Both contribute one stack each.
+func _count_feng_shui_instances() -> int:
+	var n: int = 0
+	for h in get_tree().get_nodes_in_group("hostile_enemy"):
+		if not is_instance_valid(h):
+			continue
+		if h.has_method("has_status") and h.has_status(StatusEffects.Kind.RED_PAINT):
+			n += 1
+	for s in get_tree().get_nodes_in_group("red_paint_surface"):
+		if is_instance_valid(s):
+			n += 1
+	return n
+
+
+# Swap the buff in/out cleanly: divide off the old multiplier, multiply on the
+# new. Snapshots base values on first apply so we know what to restore.
+func _apply_feng_shui_mult(new_mult: float) -> void:
+	if not _feng_shui_active and new_mult > 1.0:
+		_feng_shui_speed_base = speed
+		_feng_shui_rifle_cd_base = rifle_cooldown
+		_feng_shui_shotgun_cd_base = shotgun_cooldown
+		_feng_shui_active = true
+	if _feng_shui_active:
+		# Reset to base then re-apply at the new multiplier.
+		speed = _feng_shui_speed_base * new_mult
+		# Faster attacks = shorter cooldowns. Divide base by mult.
+		rifle_cooldown = _feng_shui_rifle_cd_base / new_mult
+		shotgun_cooldown = _feng_shui_shotgun_cd_base / new_mult
+		if new_mult <= 1.001:
+			# Buff fully decayed — restore base + clear active flag so a
+			# future apply re-snapshots cleanly.
+			speed = _feng_shui_speed_base
+			rifle_cooldown = _feng_shui_rifle_cd_base
+			shotgun_cooldown = _feng_shui_shotgun_cd_base
+			_feng_shui_active = false
+	_feng_shui_mult = new_mult
+
+
+# Public buff-state accessors — used by fight_phase to drive the buff HUD
+# below the crosshair (icon + duration bar per active buff).
+func damage_buff_remaining_seconds() -> float:
+	return _damage_buff_remaining
+
+
+func speed_buff_remaining_seconds() -> float:
+	return _speed_buff_remaining if _speed_buff_active else 0.0
+
+
+func food_buff_max_duration() -> float:
+	return FOOD_BUFF_DURATION
+
+
 func add_ammo(rifle: int, shotgun: int) -> void:
 	rifle_ammo = clampi(rifle_ammo + rifle, 0, max_rifle_ammo)
 	shotgun_ammo = clampi(shotgun_ammo + shotgun, 0, max_shotgun_ammo)
 	ammo_changed.emit()
+
+
+# Top up EVERY equipped weapon's pool by `amount`. Called by ammo_pickup so
+# weapon-card players (Nail Gun / Spray Paint / Watering Can / Blow Torch in
+# either slot) don't starve their swap weapon. Pulls weapon presence + max
+# from GameState so the pickup logic doesn't need to know which weapons are
+# currently active.
+func add_ammo_all(amount: int) -> void:
+	rifle_ammo = clampi(rifle_ammo + amount, 0, max_rifle_ammo)
+	shotgun_ammo = clampi(shotgun_ammo + amount, 0, max_shotgun_ammo)
+	# Each new-weapon slot tracks its own pool in GameState. Top up only those
+	# that are currently equipped (override != 0); idle weapons stay at 0 so
+	# the pool resets cleanly when the player swaps to them later.
+	if GameState.rifle_slot_override != 0 or GameState.shotgun_slot_override != 0:
+		_top_up_weapon(GameState.rifle_slot_override, amount)
+		if GameState.shotgun_slot_override != GameState.rifle_slot_override:
+			_top_up_weapon(GameState.shotgun_slot_override, amount)
+	ammo_changed.emit()
+
+
+func _top_up_weapon(weapon_kind: int, amount: int) -> void:
+	match weapon_kind:
+		CardData.EffectType.NAIL_GUN:
+			GameState.nail_gun_ammo = clampi(GameState.nail_gun_ammo + amount, 0, GameState.NAIL_GUN_MAX_AMMO)
+		CardData.EffectType.SPRAY_PAINT:
+			GameState.spray_paint_ammo = clampi(GameState.spray_paint_ammo + amount, 0, GameState.SPRAY_PAINT_MAX_AMMO)
+		CardData.EffectType.WATERING_CAN:
+			GameState.watering_can_ammo = clampi(GameState.watering_can_ammo + amount, 0, GameState.WATERING_CAN_MAX_AMMO)
+		CardData.EffectType.BLOW_TORCH:
+			GameState.blow_torch_ammo = clampi(GameState.blow_torch_ammo + amount, 0, GameState.BLOW_TORCH_MAX_AMMO)
+
+
+# --- New weapon-card fire functions -----------------------------------------
+# Each gets a slot identifier so muzzle position / recoil / ammo lookup share
+# one path regardless of which slot the weapon was assigned to.
+
+const WEAPON_FIRE_RIFLE_SLOT: int = 0
+const WEAPON_FIRE_SHOTGUN_SLOT: int = 1
+
+const NAIL_PROJECTILE_SCRIPT := preload("res://scripts/nail_projectile.gd")
+const PAINT_SURFACE_SCRIPT := preload("res://scripts/paint_surface.gd")
+
+
+# Nail Gun: high-damage projectile, sticky-on-hit. Applies SHOCKED on hit
+# WITHOUT requiring Wet first (the only damage path that bypasses the gate).
+func _fire_nail_gun(slot: int) -> void:
+	if GameState.nail_gun_ammo <= 0:
+		return
+	GameState.nail_gun_ammo -= 1
+	_set_slot_cooldown(slot, GameState.NAIL_GUN_INTERVAL)
+	ammo_changed.emit()
+	_kick_gun(0.08, 0.10)
+	var from := _muzzle_world_pos()
+	var dir: Vector3 = -camera.global_transform.basis.z
+	var nail = NAIL_PROJECTILE_SCRIPT.new()
+	nail.damage = int(round(GameState.NAIL_GUN_DAMAGE * _banner_damage_mult * _damage_buff_mult))
+	get_tree().current_scene.add_child(nail)
+	nail.setup(from, dir, self)
+
+
+# Spray Paint: sustained cone weapon. 8 ticks/sec, low damage, applies the
+# card's chosen paint color status and drops a small paint surface where the
+# beam ends (ground impact).
+var _spray_tick_count: int = 0
+func _fire_spray_paint(slot: int) -> void:
+	if GameState.spray_paint_ammo <= 0:
+		return
+	_set_slot_cooldown(slot, 0.08)
+	_spray_tick_count += 1
+	var n: int = max(1, GameState.SPRAY_PAINT_AMMO_PER_N)
+	if _spray_tick_count % n == 0:
+		GameState.spray_paint_ammo -= 1
+		ammo_changed.emit()
+	_kick_gun(0.018, 0.025)
+	var aim_from: Vector3 = camera.global_position
+	var forward: Vector3 = -camera.global_transform.basis.z
+	var range_m: float = GameState.SPRAY_PAINT_RANGE
+	var cos_half: float = cos(deg_to_rad(GameState.SPRAY_PAINT_CONE_DEG))
+	var dmg: int = int(round(GameState.SPRAY_PAINT_DAMAGE * _banner_damage_mult * _damage_buff_mult))
+	var status_kind: int = StatusEffects.status_for_paint_color(GameState.spray_paint_color)
+	for enemy in get_tree().get_nodes_in_group("hostile_enemy"):
+		if not is_instance_valid(enemy):
+			continue
+		if enemy.has_method("is_dead") and enemy.is_dead():
+			continue
+		var diff: Vector3 = enemy.global_position - aim_from
+		var dist: float = diff.length()
+		if dist > range_m or dist < 0.001:
+			continue
+		if forward.dot(diff / dist) < cos_half:
+			continue
+		if enemy.has_method("take_damage"):
+			enemy.take_damage(dmg)
+		if enemy.has_method("apply_status"):
+			enemy.apply_status(status_kind)
+	# Spawn a paint surface at the beam end every few ticks so paint splatters
+	# accumulate on the ground in front of the player.
+	if _spray_tick_count % 4 == 0:
+		var ps = PAINT_SURFACE_SCRIPT.new()
+		ps.paint_color = GameState.spray_paint_color
+		get_tree().current_scene.add_child(ps)
+		ps.global_position = aim_from + forward * (range_m * 0.5)
+
+
+# Watering Can: short-range pellet shotgun. Each pellet applies WET. Also
+# waters every plant in WATERING_CAN_RANGE on each fire (call on the shot
+# button, not on every pellet — single waterable application per trigger).
+func _fire_watering_can(slot: int) -> void:
+	if GameState.watering_can_ammo <= 0:
+		return
+	GameState.watering_can_ammo -= 1
+	_set_slot_cooldown(slot, GameState.WATERING_CAN_INTERVAL)
+	ammo_changed.emit()
+	_kick_gun(0.07, 0.07)
+	var aim_from: Vector3 = camera.global_position
+	var cam_basis: Basis = camera.global_transform.basis
+	var forward: Vector3 = -cam_basis.z
+	var right: Vector3 = cam_basis.x
+	var up: Vector3 = cam_basis.y
+	var half_angle: float = deg_to_rad(GameState.WATERING_CAN_SPREAD_DEG)
+	var dmg: int = int(round(GameState.WATERING_CAN_DAMAGE_PER_PELLET * _banner_damage_mult * _damage_buff_mult))
+	var tracer_from: Vector3 = _muzzle_world_pos()
+	for i in GameState.WATERING_CAN_PELLETS:
+		var theta := randf() * TAU
+		var r := tan(half_angle) * sqrt(randf())
+		var dir := (forward + right * cos(theta) * r + up * sin(theta) * r).normalized()
+		var hit_point := _hitscan(aim_from, dir, dmg, 0.25, GameState.WATERING_CAN_RANGE)
+		_spawn_tracer(tracer_from, hit_point, Color(0.40, 0.75, 1.00), 0.06, 0.06, 3.0)
+		# Apply WET to whatever the pellet hit (if it was an enemy with status).
+		_apply_status_at_pellet(aim_from, dir, GameState.WATERING_CAN_RANGE, StatusEffects.Kind.WET)
+	# Water every plant within range on each shot — single call regardless of
+	# pellets fired so it doesn't stack 5x per shot.
+	for plant in get_tree().get_nodes_in_group("plant"):
+		if not is_instance_valid(plant):
+			continue
+		if aim_from.distance_to((plant as Node3D).global_position) <= GameState.WATERING_CAN_RANGE:
+			if plant.has_method("apply_water"):
+				plant.apply_water()
+
+
+# Long-range hitscan beam. Each tick: damage + apply HEAT to hit enemy.
+# Cooks Up any FoodConsumable producers (CrockPot, future ones) the beam
+# touches.
+var _torch_tick_count: int = 0
+func _fire_blow_torch(slot: int) -> void:
+	if GameState.blow_torch_ammo <= 0:
+		return
+	_set_slot_cooldown(slot, 0.06)
+	_torch_tick_count += 1
+	var n: int = max(1, GameState.BLOW_TORCH_AMMO_PER_N)
+	if _torch_tick_count % n == 0:
+		GameState.blow_torch_ammo -= 1
+		ammo_changed.emit()
+	_kick_gun(0.012, 0.015)
+	var aim_from: Vector3 = camera.global_position
+	var dir: Vector3 = -camera.global_transform.basis.z
+	var dmg: int = int(round(GameState.BLOW_TORCH_DAMAGE * GameState.fire_damage_mult * _banner_damage_mult * _damage_buff_mult))
+	var hit_point := _hitscan(aim_from, dir, dmg, 0.25, GameState.BLOW_TORCH_RANGE)
+	_spawn_tracer(_muzzle_world_pos(), hit_point, Color(1.00, 0.55, 0.20), 0.07, 0.05, 5.0)
+	# Apply HEAT + Cook Up to whatever the beam hit at hit_point — since we
+	# already raycast for damage, do a second short shape query at hit_point
+	# is overkill. Instead, sweep group iteration for any enemy on the ray
+	# (cheap with the beam range cap).
+	_apply_status_at_pellet(aim_from, dir, GameState.BLOW_TORCH_RANGE, StatusEffects.Kind.HEAT)
+	# Cook Up nearby food producers — pots within 1.5m of the beam endpoint.
+	var cookup_id: int = get_instance_id() + slot * 7  # distinct per-slot torch
+	for pot in get_tree().get_nodes_in_group("food_producer"):
+		if not is_instance_valid(pot):
+			continue
+		if hit_point.distance_to((pot as Node3D).global_position) <= 2.5:
+			if pot.has_method("cook_up"):
+				pot.cook_up(cookup_id)
+
+
+func _set_slot_cooldown(slot: int, value: float) -> void:
+	if slot == WEAPON_FIRE_RIFLE_SLOT:
+		_rifle_timer = value
+	else:
+		_shotgun_timer = value
+
+
+# Helper for pellet/beam status application — raycasts forward, checks if
+# the first hit collider has apply_status, and applies if so.
+func _apply_status_at_pellet(from: Vector3, dir: Vector3, range_m: float, status_kind: int) -> void:
+	var space := get_world_3d().direct_space_state
+	var endpoint := from + dir * range_m
+	var query := PhysicsRayQueryParameters3D.create(from, endpoint)
+	query.exclude = [self]
+	var result := space.intersect_ray(query)
+	if not result.has("collider"):
+		return
+	var hit = result.collider
+	if hit != null and hit.has_method("apply_status"):
+		hit.apply_status(status_kind)
 
 
 # Banner buffs: multiplicative overlays applied while inside the banner aura.

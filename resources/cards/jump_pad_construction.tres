@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"jump_pad_construction"
+display_name = "Sprinkler"
+description = "Jump pad that pulses water around it. Wets nearby enemies and Waters nearby Plants."
+cost = 35
+effect_type = 24
+effect_amount = 1
+shape_mode = 0
+cell_count = 1
+school = 1
+keywords = Array[String](["Water Source", "Wet", "Plants"])
+is_upgraded = true

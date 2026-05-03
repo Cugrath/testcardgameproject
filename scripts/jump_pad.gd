@@ -1,6 +1,13 @@
 extends Area3D
 
-@export var launch_velocity: float = 14.0
+# Player-only jump pad. Emits player_jumped(body) so derived modifier scripts
+# (Sprinkler / Paint Can / Crock Pot / Flower) can hook the bounce event
+# without forking jump-pad logic — they instantiate this node as a child and
+# connect to the signal.
+
+signal player_jumped(body: Node)
+
+@export var launch_velocity: float = 21.0
 
 
 func _ready() -> void:
@@ -14,3 +21,4 @@ func _on_body_entered(body: Node) -> void:
 		return
 	if body is CharacterBody3D:
 		body.velocity.y = launch_velocity
+		player_jumped.emit(body)

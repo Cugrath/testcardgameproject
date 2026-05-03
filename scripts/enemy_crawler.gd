@@ -15,7 +15,7 @@ enum State { WALK, WIND_UP, BITE, GRAB_HOLD, COOLDOWN }
 @export var windup_time: float = 0.7
 @export var grab_duration: float = 1.5
 @export var bite_cooldown: float = 1.4
-@export var sight_range: float = 30.0
+@export var sight_range: float = 45.0
 @export var gravity: float = 22.0
 @export var stuck_recovery_seconds: float = 1.5
 
@@ -70,6 +70,8 @@ var _stuck_check_timer: float = 0.0
 var _stuck_seconds: float = 0.0
 var _stuck_recovery_timer: float = 0.0
 var _last_position: Vector3 = Vector3.ZERO
+var _status: StatusComponent
+const STATUS_ICON_Y: float = 1.3
 
 
 func _ready() -> void:
@@ -88,6 +90,35 @@ func _ready() -> void:
 	_last_position = global_position
 	if is_friendly:
 		_apply_friendly_visuals()
+	_status = StatusComponent.new()
+	_status.position = Vector3(0, STATUS_ICON_Y, 0)
+	_status.status_applied.connect(_on_status_applied)
+	_status.status_tick.connect(_on_status_tick)
+	add_child(_status)
+
+
+func apply_status(kind: int) -> bool:
+	if _status == null:
+		return false
+	return _status.apply(kind)
+
+
+func has_status(kind: int) -> bool:
+	return _status != null and _status.has(kind)
+
+
+func _on_status_applied(kind: int) -> void:
+	if _dead:
+		return
+	var dmg: int = StatusEffects.apply_damage_for(kind)
+	if dmg > 0:
+		take_damage(dmg)
+
+
+func _on_status_tick(_kind: int, dmg: int) -> void:
+	if _dead or dmg <= 0:
+		return
+	take_damage(dmg)
 
 
 func apply_act_tint(tint: Color) -> void:
@@ -315,6 +346,12 @@ func _physics_process(delta: float) -> void:
 	if slow_factor < 1.0:
 		velocity.x *= slow_factor
 		velocity.z *= slow_factor
+	# Status: Frozen (mult 0) hard-stops the crawler in place, Chill (0.5) halves
+	# its speed. Stacks multiplicatively with slow_factor.
+	var status_mult: float = _status.speed_mult() if _status != null else 1.0
+	if status_mult < 1.0:
+		velocity.x *= status_mult
+		velocity.z *= status_mult
 	move_and_slide()
 	_try_step_up()
 
@@ -327,8 +364,12 @@ func _walk_toward_target(dt: float, speed_scale: float = 1.0) -> void:
 	var target_pos: Vector3 = _target.global_position
 	var to_target := target_pos - global_position
 	var horiz_dist := Vector2(to_target.x, to_target.z).length()
-	# Bite trigger when in close range + line-of-fire-ish.
-	if _state == State.WALK and horiz_dist <= bite_range and _bite_target_eligible(_target):
+	# Bite trigger when in close range + line-of-fire-ish. Shocked / Frozen
+	# crawlers still walk toward you (movement is gated separately) but won't
+	# windup a bite — the suppress is checked here so they sit at bite range
+	# rather than queuing a swing that never lands.
+	var can_attack: bool = _status == null or _status.can_attack()
+	if can_attack and _state == State.WALK and horiz_dist <= bite_range and _bite_target_eligible(_target):
 		_state = State.WIND_UP
 		_state_timer = windup_time
 		_pincer_l_target_deg = -PINCER_OPEN_DEG

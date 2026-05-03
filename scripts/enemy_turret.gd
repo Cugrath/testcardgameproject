@@ -11,7 +11,7 @@ enum State { COOLDOWN, CHARGING }
 @export var charge_time: float = 1.5
 @export var aim_speed: float = 2.5
 @export var damage: int = 12
-@export var sight_range: float = 60.0
+@export var sight_range: float = 90.0
 
 const TRACER_SCRIPT := preload("res://scripts/tracer.gd")
 const DAMAGE_NUMBER_SCRIPT := preload("res://scripts/damage_number.gd")
@@ -61,6 +61,8 @@ var _aggro_target: Node3D = null
 var _warn_beam_distance: float = 0.0
 var _warn_beam_raycast_timer: float = 0.0
 const WARN_BEAM_RAYCAST_INTERVAL: float = 0.1
+var _status: StatusComponent
+const STATUS_ICON_Y: float = 1.8
 # Aim pitch is tracked virtually so the body itself stays level (only yaws);
 # fire direction + warning beam apply the pitch via _aim_dir(). Without this
 # the whole turret visually tilts up and down which looked wrong.
@@ -98,7 +100,39 @@ func _ready() -> void:
 			_eye_base_color = (_eye_mesh.material_override as StandardMaterial3D).albedo_color
 	if is_friendly:
 		_apply_friendly_visuals()
+	_status = StatusComponent.new()
+	_status.position = Vector3(0, STATUS_ICON_Y, 0)
+	_status.status_applied.connect(_on_status_applied)
+	_status.status_tick.connect(_on_status_tick)
+	add_child(_status)
 	hp_changed.emit(hp, max_hp)
+
+
+func apply_status(kind: int) -> bool:
+	if _status == null:
+		return false
+	return _status.apply(kind)
+
+
+func has_status(kind: int) -> bool:
+	return _status != null and _status.has(kind)
+
+
+# Side-effects fired the FIRST time a status lands (refreshes don't re-fire).
+# Reads StatusEffects.APPLY_DAMAGE so adding a new damaging status only
+# requires a table entry, no per-enemy edits.
+func _on_status_applied(kind: int) -> void:
+	if _dead:
+		return
+	var dmg: int = StatusEffects.apply_damage_for(kind)
+	if dmg > 0:
+		take_damage(dmg)
+
+
+func _on_status_tick(_kind: int, dmg: int) -> void:
+	if _dead or dmg <= 0:
+		return
+	take_damage(dmg)
 
 
 func apply_act_tint(tint: Color) -> void:
@@ -150,7 +184,7 @@ func set_friendly(value: bool) -> void:
 		charge_time = 0.5
 		fire_interval = 0.3
 		damage = 20
-		sight_range = 50.0
+		sight_range = 75.0
 		_state_timer = fire_interval
 	if is_inside_tree():
 		remove_from_group("hostile_enemy")
@@ -222,7 +256,11 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var slow_factor: float = 0.25 if _slow_count > 0 else 1.0
-	var dt: float = delta * slow_factor
+	# Status effects: Frozen halts (mult 0), Chill scales aim + state timers
+	# down to 0.5x. Multiplies on top of slow_factor so a chilled-and-time-
+	# slowed turret is doubly slowed (intentional — both should stack).
+	var status_mult: float = _status.speed_mult() if _status != null else 1.0
+	var dt: float = delta * slow_factor * status_mult
 
 	_aim_at_target(dt)
 	# Refresh once per tick after aim has updated; consumers below read the cache.
@@ -233,9 +271,13 @@ func _physics_process(delta: float) -> void:
 	_state_timer -= dt
 	if _los_check_timer > 0.0:
 		_los_check_timer -= delta
+	# Shocked / Frozen suppress firing entirely. State machine still ticks (so
+	# the warning beam can finish if the status drops mid-windup), but the fire
+	# transition is gated so no laser leaves the muzzle.
+	var can_fire: bool = _status == null or _status.can_attack()
 	match _state:
 		State.COOLDOWN:
-			if _state_timer <= 0.0:
+			if _state_timer <= 0.0 and can_fire:
 				_begin_charge()
 		State.CHARGING:
 			_update_warning_beam()
@@ -247,7 +289,12 @@ func _physics_process(delta: float) -> void:
 					_cancel_charge()
 					return
 			if _state_timer <= 0.0:
-				_fire_laser()
+				if can_fire:
+					_fire_laser()
+				else:
+					# Suppressed mid-charge — drop back to cooldown so we
+					# re-evaluate next cycle.
+					_cancel_charge()
 
 
 func _select_target() -> Node3D:

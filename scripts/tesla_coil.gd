@@ -7,8 +7,8 @@ const ZAP_COLOR := Color(0.55, 0.85, 1.0)
 
 @export var zap_interval: float = 1.0
 @export var zap_damage: int = 25
-@export var zap_range: float = 12.0
-@export var chain_range: float = 6.0
+@export var zap_range: float = 18.0
+@export var chain_range: float = 9.0
 @export var chains: bool = false  # Set true on the upgraded variant.
 
 var _timer: float = 0.0
@@ -29,30 +29,30 @@ func apply_slow(delta_count: int) -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
-	shape.radius = 0.35
-	shape.height = 2.4
+	shape.radius = 0.525
+	shape.height = 3.6
 	col.shape = shape
-	col.position = Vector3(0, 1.2, 0)
+	col.position = Vector3(0, 1.8, 0)
 	add_child(col)
 	# Base pillar (dark steel).
 	var base := MeshInstance3D.new()
 	var base_mesh := CylinderMesh.new()
-	base_mesh.top_radius = 0.20
-	base_mesh.bottom_radius = 0.32
-	base_mesh.height = 1.6
+	base_mesh.top_radius = 0.30
+	base_mesh.bottom_radius = 0.48
+	base_mesh.height = 2.4
 	base.mesh = base_mesh
 	var base_mat := StandardMaterial3D.new()
 	base_mat.albedo_color = Color(0.20, 0.22, 0.28)
 	base_mat.metallic = 0.6
 	base_mat.roughness = 0.4
 	base.material_override = base_mat
-	base.position = Vector3(0, 0.8, 0)
+	base.position = Vector3(0, 1.2, 0)
 	add_child(base)
 	# Glowing cyan orb on top.
 	var orb := MeshInstance3D.new()
 	var orb_mesh := SphereMesh.new()
-	orb_mesh.radius = 0.32
-	orb_mesh.height = 0.64
+	orb_mesh.radius = 0.48
+	orb_mesh.height = 0.96
 	orb.mesh = orb_mesh
 	var orb_mat := StandardMaterial3D.new()
 	orb_mat.albedo_color = ZAP_COLOR
@@ -61,7 +61,7 @@ func _build_visuals() -> void:
 	orb_mat.emission_energy_multiplier = 4.0
 	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	orb.material_override = orb_mat
-	orb.position = Vector3(0, 1.9, 0)
+	orb.position = Vector3(0, 2.85, 0)
 	add_child(orb)
 
 
@@ -78,7 +78,7 @@ func _attempt_zap() -> void:
 	var first := _pick_target(global_position, null)
 	if first == null:
 		return
-	_zap(global_position + Vector3(0, 1.9, 0), first)
+	_zap(global_position + Vector3(0, 2.85, 0), first)
 	if chains:
 		var second := _pick_target(first.global_position, first)
 		if second != null and first.global_position.distance_to(second.global_position) <= chain_range:

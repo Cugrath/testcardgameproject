@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"ammo_crate_kitchen"
+display_name = "Blow Torch"
+description = "Replaces a weapon for the fight. Long-range beam that lights enemies on Heat and Cooks Up nearby food."
+cost = 55
+effect_type = 31
+effect_amount = 1
+rarity = 2
+shape_mode = 0
+cell_count = 1
+school = 4
+keywords = Array[String](["Heat", "Cook Up"])
+is_upgraded = true

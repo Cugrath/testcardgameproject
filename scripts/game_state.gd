@@ -23,25 +23,31 @@ const STARTING_DECK_PATHS: Array[String] = [
 	"res://resources/cards/health_pack.tres",
 ]
 const REWARD_CARD_PATHS: Array[String] = [
+	# Basic starters (kept available so a fresh deck can refill).
 	"res://resources/cards/jump_pad.tres",
-	"res://resources/cards/platform.tres",
-	"res://resources/cards/health_pack.tres",
 	"res://resources/cards/cover.tres",
+	"res://resources/cards/platform.tres",
 	"res://resources/cards/ammo_crate.tres",
-	"res://resources/cards/explosive_barrel.tres",
-	"res://resources/cards/time_slow_bubble.tres",
-	"res://resources/cards/grappling_hook.tres",
-	"res://resources/cards/decoy_player.tres",
-	"res://resources/cards/enemy_converter.tres",
-	"res://resources/cards/tesla_coil.tres",
-	"res://resources/cards/heal_turret.tres",
-	"res://resources/cards/black_hole.tres",
-	"res://resources/cards/grenade_launcher.tres",
-	"res://resources/cards/banner.tres",
-	"res://resources/cards/scarab.tres",
-	"res://resources/cards/tesla_rifle.tres",
-	"res://resources/cards/flame_turret.tres",
-	"res://resources/cards/flamethrower.tres",
+	"res://resources/cards/health_pack.tres",
+	# School-specific placeholder upgrades — same effects as base for now,
+	# differentiated only by name + school glyph until each school gets its
+	# own designed card list.
+	"res://resources/cards/jump_pad_construction.tres",
+	"res://resources/cards/jump_pad_decor.tres",
+	"res://resources/cards/jump_pad_gardening.tres",
+	"res://resources/cards/jump_pad_kitchen.tres",
+	"res://resources/cards/cover_construction.tres",
+	"res://resources/cards/cover_decor.tres",
+	"res://resources/cards/cover_gardening.tres",
+	"res://resources/cards/cover_kitchen.tres",
+	"res://resources/cards/platform_construction.tres",
+	"res://resources/cards/platform_decor.tres",
+	"res://resources/cards/platform_gardening.tres",
+	"res://resources/cards/platform_kitchen.tres",
+	"res://resources/cards/ammo_crate_construction.tres",
+	"res://resources/cards/ammo_crate_decor.tres",
+	"res://resources/cards/ammo_crate_gardening.tres",
+	"res://resources/cards/ammo_crate_kitchen.tres",
 ]
 const REWARD_OPTION_COUNT: int = 3
 const RARITY_WEIGHTS: Array[float] = [10.0, 5.0, 2.0, 1.0]
@@ -137,6 +143,43 @@ var flamethrower_damage: int = 5
 var flamethrower_range: float = 8.0
 var flamethrower_cone_deg: float = 25.0
 var flamethrower_ammo_per_n_ticks: int = 8
+
+# --- Weapon-card slot system (Nail Gun, Spray Paint, Watering Can, Blow Torch)
+# Each can override the rifle slot (LMB) or the shotgun slot (RMB) for the
+# duration of the current fight. The player_controller fire dispatch reads
+# rifle_slot_override / shotgun_slot_override and routes the fire button to
+# the matching _fire_X function. 0 means "default" (rifle/shotgun).
+# Each weapon also carries its own per-fight ammo pool — playing the card
+# refills it to max immediately so the player has a fresh clip.
+const WEAPON_SLOT_RIFLE: int = 0
+const WEAPON_SLOT_SHOTGUN: int = 1
+var rifle_slot_override: int = 0    # 0 or CardData.EffectType.{NAIL_GUN,...}
+var shotgun_slot_override: int = 0
+const NAIL_GUN_MAX_AMMO: int = 24
+const NAIL_GUN_DAMAGE: int = 35
+const NAIL_GUN_INTERVAL: float = 0.32
+const SPRAY_PAINT_MAX_AMMO: int = 60
+const SPRAY_PAINT_DAMAGE: int = 4
+const SPRAY_PAINT_AMMO_PER_N: int = 6
+const SPRAY_PAINT_RANGE: float = 7.0
+const SPRAY_PAINT_CONE_DEG: float = 22.0
+const WATERING_CAN_MAX_AMMO: int = 16
+const WATERING_CAN_DAMAGE_PER_PELLET: int = 6
+const WATERING_CAN_PELLETS: int = 5
+const WATERING_CAN_INTERVAL: float = 0.7
+const WATERING_CAN_RANGE: float = 12.0
+const WATERING_CAN_SPREAD_DEG: float = 14.0
+const BLOW_TORCH_MAX_AMMO: int = 80
+const BLOW_TORCH_DAMAGE: int = 5
+const BLOW_TORCH_AMMO_PER_N: int = 8
+const BLOW_TORCH_RANGE: float = 25.0
+var nail_gun_ammo: int = 0
+var spray_paint_ammo: int = 0
+var watering_can_ammo: int = 0
+var blow_torch_ammo: int = 0
+# Spray Paint inherits the played card's paint_color so the surfaces +
+# applied status match the chosen tint.
+var spray_paint_color: int = CardData.PaintColor.PURPLE
 
 # Damage-up multipliers from passives. Default 1.0 (no boost). Stack
 # multiplicatively when the same passive is acquired more than once.
@@ -250,6 +293,7 @@ func begin_run() -> void:
 	grenade_launcher_active = false
 	tesla_rifle_active = false
 	flamethrower_active = false
+	clear_weapon_slot_overrides()
 	electric_damage_mult = 1.0
 	fire_damage_mult = 1.0
 	pending_node_type = -1
@@ -833,6 +877,21 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 	if card.cost > gold:
 		return false
 
+	# Weapon cards take a separate slot-picker path (`play_weapon_card_at`) so
+	# we don't double-spend gold. Direct play_card_at calls on weapon cards are
+	# refused — the card UI is expected to detect is_weapon_card() and route to
+	# the picker instead.
+	if card.is_weapon_card():
+		return false
+
+	# Plant cards (cards with the Plants keyword) HARD-require a queued Soil
+	# source on the same cell, in this wave or earlier. Without it the play is
+	# refused — no gold deducted. Plants without soil have no effect, so we
+	# block instead of letting the player burn dollars.
+	if card.keywords.has("Plants"):
+		if not _has_keyword_at_cell(anchor, "Soil", selected_wave_index):
+			return false
+
 	# Energy-boost cards (kept under the same enum) now grant gold instead.
 	# effect_amount is the dollar amount gained. Net change = effect_amount - cost.
 	if card.effect_type == CardData.EffectType.ENERGY_BOOST:
@@ -879,6 +938,10 @@ func play_card_at(idx: int, anchor: Vector2i, direction: int = 0) -> bool:
 		"shape_mode": int(card.shape_mode),
 		"is_upgraded": card.is_upgraded,
 		"wave_index": selected_wave_index,
+		# Paint cards carry their chosen color through to the spawn handler so
+		# the surface tint + applied status match what the player picked.
+		# Non-paint cards just default to UNSET.
+		"paint_color": card.paint_color,
 	})
 	# Card stays in hand — undo just refunds gold + pops the queued modifier.
 	play_history.append({
@@ -937,12 +1000,135 @@ func undo_last_card() -> bool:
 	var queue_pop: bool = bool(entry["queue_pop"])
 	if queue_pop and not queued_modifiers.is_empty():
 		queued_modifiers.pop_back()
+	# Weapon-card plays don't queue a modifier; they set a slot override. Undo
+	# tears down that override so the slot reverts to the previous weapon (or
+	# the default rifle/shotgun if nothing else was queued in the same slot).
+	if entry.get("weapon", false):
+		var wave_idx: int = int(entry.get("wave_index", 0))
+		var slot: int = int(entry.get("weapon_slot", -1))
+		if slot == WEAPON_SLOT_RIFLE:
+			rifle_slot_override = _last_weapon_for_slot(WEAPON_SLOT_RIFLE, wave_idx)
+		elif slot == WEAPON_SLOT_SHOTGUN:
+			shotgun_slot_override = _last_weapon_for_slot(WEAPON_SLOT_SHOTGUN, wave_idx)
 	# Card was never removed from hand — only gold + queue need to roll back.
 	gold += gold_refund
 	gold_changed.emit()
 	queue_changed.emit()
 	hand_changed.emit()
 	return true
+
+
+# Walk play_history backwards to find the most recent weapon card still
+# targeting `slot`. Used by Undo to roll back to whatever weapon was in that
+# slot before the most recent play (default 0 = no override).
+func _last_weapon_for_slot(slot: int, before_wave: int) -> int:
+	for i in range(play_history.size() - 1, -1, -1):
+		var entry: Dictionary = play_history[i]
+		if not entry.get("weapon", false):
+			continue
+		if int(entry.get("weapon_slot", -1)) != slot:
+			continue
+		if int(entry.get("wave_index", 0)) > before_wave:
+			continue
+		return int(entry.get("weapon_kind", 0))
+	return 0
+
+
+# Played by the card-phase weapon picker. `slot` is WEAPON_SLOT_RIFLE or
+# WEAPON_SLOT_SHOTGUN. Sets the slot override + refills the per-weapon ammo
+# pool to max + applies the card's paint color (Spray Paint only). Adds an
+# undo entry so the player can roll the swap back.
+func play_weapon_card(idx: int, slot: int) -> bool:
+	if idx < 0 or idx >= hand.size():
+		return false
+	var card: CardData = hand[idx]
+	if not card.is_weapon_card():
+		return false
+	if card.cost > gold:
+		return false
+	gold -= card.cost
+	# Set slot + refill the weapon's ammo pool. Slot tracks the EffectType so
+	# the player_controller fire dispatch can match it cleanly.
+	if slot == WEAPON_SLOT_RIFLE:
+		rifle_slot_override = card.effect_type
+	else:
+		shotgun_slot_override = card.effect_type
+	match card.effect_type:
+		CardData.EffectType.NAIL_GUN: nail_gun_ammo = NAIL_GUN_MAX_AMMO
+		CardData.EffectType.SPRAY_PAINT:
+			spray_paint_ammo = SPRAY_PAINT_MAX_AMMO
+			# Spray Paint inherits the player's chosen paint color (set on the
+			# card after the picker UI — defaults to PURPLE if never picked).
+			var pc: int = card.paint_color
+			if pc == CardData.PaintColor.UNSET:
+				pc = CardData.PaintColor.PURPLE
+			spray_paint_color = pc
+		CardData.EffectType.WATERING_CAN: watering_can_ammo = WATERING_CAN_MAX_AMMO
+		CardData.EffectType.BLOW_TORCH: blow_torch_ammo = BLOW_TORCH_MAX_AMMO
+	play_history.append({
+		"card": card,
+		"gold_refund": card.cost,
+		"queue_pop": false,
+		"wave_index": selected_wave_index,
+		"weapon": true,
+		"weapon_slot": slot,
+		"weapon_kind": int(card.effect_type),
+	})
+	gold_changed.emit()
+	hand_changed.emit()
+	queue_changed.emit()
+	return true
+
+
+# Reset all weapon-card slot overrides + ammo pools. Called at fight start
+# (clean slate after card phase) and at fight end (so the next card phase
+# shows the default rifle/shotgun in the picker again). Does NOT touch the
+# legacy single-slot weapon flags (grenade_launcher_active, tesla_rifle_active,
+# flamethrower_active) — those still hang off start_card_phase resets.
+func clear_weapon_slot_overrides() -> void:
+	rifle_slot_override = 0
+	shotgun_slot_override = 0
+	nail_gun_ammo = 0
+	spray_paint_ammo = 0
+	watering_can_ammo = 0
+	blow_torch_ammo = 0
+
+
+# Fight-end handler called by fight_phase win/loss paths. Wipes BOTH the new
+# slot-override system and the legacy single-flag weapons in one shot so any
+# end-of-fight code path only has to call this one function.
+func clear_fight_weapons() -> void:
+	grenade_launcher_active = false
+	tesla_rifle_active = false
+	flamethrower_active = false
+	clear_weapon_slot_overrides()
+
+
+# Returns true if any queued modifier on `cell` (in `wave_threshold` or earlier)
+# carries `keyword` in its source card's keyword list. Used by the Plants soil
+# hard-check in play_card_at.
+func _has_keyword_at_cell(cell: Vector2i, keyword: String, wave_threshold: int) -> bool:
+	# We didn't snapshot the source card per modifier (queued_modifiers stores
+	# only effect_type/cells), so reverse-lookup by effect_type. The mapping
+	# from effect_type → source card class is small and stable.
+	for mod in queued_modifiers:
+		if int(mod.get("wave_index", 0)) > wave_threshold:
+			continue
+		var cells: Array = mod.get("cells", [])
+		if not cells.has(cell):
+			continue
+		if _effect_provides_keyword(int(mod.get("type", -1)), keyword):
+			return true
+	return false
+
+
+# Effect-type → keyword test. Hardcoded since CardData isn't carried on
+# queued_modifiers. Add a row when a new keyword-providing effect lands.
+func _effect_provides_keyword(effect_type: int, keyword: String) -> bool:
+	match keyword:
+		"Soil":
+			return effect_type == CardData.EffectType.PLANTER_BOX
+	return false
 
 
 func direction_vector(d: int) -> Vector2i:
@@ -1126,10 +1312,13 @@ func _weighted_pick_passive(items: Array[PassiveData]) -> PassiveData:
 	return items[items.size() - 1]
 
 
-func upgrade_card(base: CardData) -> bool:
-	if base == null or base.upgraded_path.is_empty():
+func upgrade_card(base: CardData, target_school: int) -> bool:
+	if base == null:
 		return false
-	var upgraded_res := load(base.upgraded_path)
+	var path: String = base.upgrade_path_for(target_school)
+	if path.is_empty():
+		return false
+	var upgraded_res := load(path)
 	if not (upgraded_res is CardData):
 		return false
 	# Replace the first matching base card across hand/draw/discard.

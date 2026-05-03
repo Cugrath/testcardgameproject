@@ -3,8 +3,8 @@ extends Area3D
 
 const HOLE_COLOR := Color(0.55, 0.30, 0.95)
 
-@export var radius: float = 6.0
-@export var pull_strength: float = 18.0  # m/s at edge; falls off near center
+@export var radius: float = 9.0
+@export var pull_strength: float = 27.0  # m/s at edge; falls off near center
 
 # Pull math runs at half physics rate (30 Hz). Imperceptible at this strength
 # and halves the per-frame cost when several enemies are inside.
@@ -45,8 +45,8 @@ func _build_visuals() -> void:
 	# Bright dense core.
 	var core := MeshInstance3D.new()
 	var core_mesh := SphereMesh.new()
-	core_mesh.radius = 0.6
-	core_mesh.height = 1.2
+	core_mesh.radius = 0.9
+	core_mesh.height = 1.8
 	core.mesh = core_mesh
 	var core_mat := StandardMaterial3D.new()
 	core_mat.albedo_color = Color(0.12, 0.04, 0.20)
@@ -100,7 +100,7 @@ func _physics_process(delta: float) -> void:
 			continue
 		var to_center_a: Vector3 = global_position - area.global_position
 		var dist_a: float = to_center_a.length()
-		if dist_a <= 1.0:
+		if dist_a <= 1.5:
 			area.queue_free()
 			continue
 		# Stronger pull on missiles than on enemies — they're light, fast, and

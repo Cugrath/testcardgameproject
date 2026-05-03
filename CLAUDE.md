@@ -30,7 +30,7 @@ Inspirations: Slay the Spire fused with arena FPS combat where cards build the l
 
 - **Autoload `GameState`** (`scripts/game_state.gd`) owns *all* state — phase enum, draw/hand/discard piles, queued modifiers (tagged with `wave_index`), play history (for Undo), run state (gold, passives_owned, current_map, current_node, is_elite_fight, is_boss_fight, run_complete, current_act, dev_free_travel), per-fight spawns + waves, selected_wave_index, reward options, player stat carryover, per-fight weapon flags (`grenade_launcher_active`, `tesla_rifle_active`, `flamethrower_active`), passive multipliers (`electric_damage_mult`, `fire_damage_mult`). Phase enum (10): `INTRO, MAP, CARD, FIGHT, REWARD, UPGRADE, PASSIVE, REST, SHOP, GAME_OVER`. Boots into INTRO. `begin_run()` starts at act 1 with **gold = 200**; `advance_act()` regens map after boss clear or wins run if past `MAX_ACTS = 3`. Signals: `hand_changed, energy_changed, queue_changed, phase_changed, room_changed, player_stats_changed, map_changed, gold_changed, selected_wave_changed`. Constants: `HAND_SIZE = 5` (base draw count; sleight_of_hand passive boosts via `hand_size_bonus`), `RARITY_WEIGHTS = [10,5,2,1]`, `PASSIVE_OPTION_COUNT = 4`, `MAX_ACTS = 3`, `ACT_HP_MULT_PER_STEP = 1.4`, `ACT_SPEED_MULT_PER_STEP = 1.15` (compound), gold per-kill `[turret 30 / bat 15 / crawler 36 / elite +90 / boss 300]` + base 10/fight + boss base 100 + elite-fight ×2.0 mult, shop prices `CARD_PRICES = [50,90,140,200]`, `PASSIVE_PRICES = [80,130,200,280]`, `REMOVE_CARD_PRICE = 75`, `SHOP_HEAL_PRICE = 50` for `SHOP_HEAL_AMOUNT = 30`. Per-act tints: `act_arena_tint()` / `act_enemy_tint()` (act 1 white / act 2 blue-teal / act 3 purple-red).
 - **`Main`** (`scripts/main.gd`, `scenes/main.tscn`) listens to `phase_changed`, swaps the active phase node. Card + Fight = .tscn-instanced. **Shop is script-only `Node3D`** (walkable 3D warehouse store with item-pickup shopping — see `shop_phase.gd` row in the file table). Every other phase (intro/map/reward/upgrade/passive/rest/game_over) is a script-only `Control` — `Main` builds a fresh `Control`, sets the script via `set_script`, adds it.
-- **CardData** (Resource, `class_name CardData`) at `resources/cards/*.tres`. Fields: `cost` (dollar amount, $15-$100), `effect_type` (20 values: `JUMP_PAD, PLATFORM, HEALTH_PACK, COVER, AMMO_CRATE, EXPLOSIVE_BARREL, TIME_SLOW_BUBBLE, GRAPPLING_HOOK, DECOY_PLAYER, ENEMY_CONVERTER, TESLA_COIL, HEAL_TURRET, BLACK_HOLE, GRENADE_LAUNCHER, BANNER, SCARAB, TESLA_RIFLE, FLAME_TURRET, FLAMETHROWER, ENERGY_BOOST`), `effect_amount`, `rarity`, `shape_mode`, `cell_count`, `upgraded_path`, `is_upgraded`. `ENERGY_BOOST` is vestigial — no current `.tres` uses it (its boost-cards were deleted with the energy mechanic), but the enum entry stays so existing values stay numerically stable.
+- **CardData** (Resource, `class_name CardData`) at `resources/cards/*.tres`. Fields: `cost`, `effect_type` (20-value enum kept as-is for index stability — many values are now dormant since the cards that used them were dropped), `effect_amount`, `rarity`, `shape_mode`, `cell_count`, `school` (`School` enum: `BASIC, CONSTRUCTION, DECOR, GARDENING, KITCHEN`), `upgraded_paths` (`Dictionary[int, String]` keyed by School int), `is_upgraded`. Helpers: `has_upgrades()`, `upgrade_path_for(school_int)`, static `school_name(s)`. The active `effect_type` values used by current cards are JUMP_PAD/PLATFORM/HEALTH_PACK/COVER/AMMO_CRATE; everything else is dormant (modifier scripts in `scripts/` still exist but no card spawns them — left in place for re-introduction when designing per-school decks).
 - **RoomShape** (Resource) — ASCII `layout` encodes shape, dimensions, per-cell height (`.` void / `0` `#` h=0 / `1` h=1 / `2` h=2; cap `MAX_CELL_HEIGHT = 2`).
 - **PassiveData** (Resource) at `resources/passives/*.tres`. `acquire_passive(p)` immediately mutates the relevant GameState field; `apply_to_player(player)` re-applies per-fight overlays (move_speed, melee/rifle dmg, dash cooldown, full-heal) when a fight starts.
 - **RunMap** (Resource). `RunMap.generate(act)` returns a graph: `floors` (rolled), `nodes: Dict[Vector2i, NodeType]`, `edges: Dict[Vector2i, Array[Vector2i]]`, `columns` (instance var, was const). `NodeType { FIGHT, ELITE, REST, SHOP, UPGRADE, PASSIVE, BOSS }`. **`SHOP` is reserved for save/numbering stability but never generated** — shop access is offered as a button on the reward screen instead.
@@ -91,20 +91,125 @@ Boss fights short-circuit `_roll_spawns` and push a single empty wave; `fight_ph
 
 `PassiveType` enum: `MAX_HP_BONUS, MAX_RIFLE_AMMO_BONUS, MAX_SHOTGUN_AMMO_BONUS, MELEE_DAMAGE_BONUS, RIFLE_DAMAGE_BONUS, MOVE_SPEED_BONUS, DASH_COOLDOWN_MULT, HAND_SIZE_BONUS, MAX_ENERGY_BONUS, GOLD_PER_KILL_BONUS, START_FULL_HEAL, ELECTRIC_DAMAGE_MULT, FIRE_DAMAGE_MULT`. `MAX_RIFLE_AMMO_BONUS`, `MAX_SHOTGUN_AMMO_BONUS`, and `MAX_ENERGY_BONUS` are vestigial — no `.tres` references them. `MAX_ENERGY_BONUS` was the surge/overcharge passive's hook before the energy mechanic was scrapped in favor of money.
 
+## Card schools
+
+Cards belong to one of five **Schools** (`CardData.School` enum: `BASIC, CONSTRUCTION, DECOR, GARDENING, KITCHEN`). The live set is 19 cards across 5 starters + 12 school upgrades (8 designed, 4 placeholders for Cover) + 2 utility +variants:
+
+- **Basic starters** (3): jump_pad, cover, platform — each upgrades into 4 specialist-school variants.
+- **Utility starters** (2): ammo_crate, health_pack — keep their legacy single `_plus` upgrade; school = BASIC.
+- **Placeholder upgrades** (12): `<basic>_<school>.tres` for each combo. Inherit the base card's effect/cost/shape; only display_name + school + glyph differ. Marked `is_upgraded = true`. Display name format: `[base_name] [School]` (e.g. "Spring Loaded Construction").
+
+School identity is rendered by:
+- `BlueprintStyle.color_for_school(s)` — body tint (~18% blend with the panel) + button accent.
+- `BlueprintStyle.glyph_for_school(s)` — single-glyph badge in the card's top-left header slot. Glyphs: BASIC `•`, CONSTRUCTION `▲`, DECOR `✦`, GARDENING `✿`, KITCHEN `♨`.
+- Rarity color stays on the border (independent signal).
+
+Each School's mechanical theme is for later card design — placeholders are visually distinct but mechanically identical to their base. The first batch of designed school upgrades (Platform + Jump Pad lines) is described under "Designed school cards" below.
+
+## Designed school cards (first batch)
+
+**Platform upgrades** (`platform_<school>.tres`, LINE 2-cell, all stack-on-able):
+- **Generator** (Construction) — `scripts/generator.gd`. Standard platform + Electrify aura. Each frame scans group `powerable` within 4m (= 2 cells), sets `set_powered(true)` on entries in range and `set_powered(false)` on those that drift out, drawing an animated `ElectricArc` mesh per powered target. The Powered branch behavior lives on each powerable card.
+- **Chandelier** (Decor) — `scripts/chandelier.gd`. Hangs at `HANG_HEIGHT = 6m` above its line center (no walkable platform under it — `_surface_top_increment` skips this case). On placement, the nearest hostile enemy within `CHARM_RADIUS = 6m` is `set_friendly(true)` + Charm-stamped. The chain is an inner `ChandelierChain` static body in `hostile_enemy` group with 1 HP — a single shot drops the chandelier (`DROP_FALL_SPEED = 22 m/s`). On landing it deals `DROP_DAMAGE = 80` in a `DROP_RADIUS = 4m` sphere to BOTH `hostile_enemy` and `friendly_enemy` groups (kills the charmed unit too, per design), spawns an orange impact splash, then frees after `IMPACT_LIFETIME = 0.6s`.
+- **Planter Box** (Gardening) — `scripts/planter_box.gd`. Standard platform + calls `fight_phase.mark_soil(cell)` on every cell it covers. Soil is queried by Plant cards at spawn time.
+- **Kitchen Island** (Kitchen) — `scripts/kitchen_island.gd`. Standard counter platform + `ServeTrigger` Area3D above it. Player body_entered triggers `gather_to_player()` on every member of group `food_consumable` — they full-speed-attract to the player and auto-pickup. Re-triggers on every re-entry, no cooldown.
+
+**Jump pad upgrades** (`jump_pad_<school>.tres`, SCATTER 1-cell, each composes a child `JumpPad` scene):
+- **Sprinkler** (Construction) — `scripts/sprinkler.gd`. Pulses water every `PULSE_INTERVAL = 1.5s` in a `PULSE_RADIUS = 6m` sphere: applies `WET` to hostile enemies in range, calls `apply_water()` on every `plant`-group entity in range. Spawns an expanding ring visual per pulse.
+- **Paint Can** (Decor) — `scripts/paint_can.gd`. On `JumpPad.player_jumped`, spawns a `PaintSurface` on the floor + applies `PURPLE_PAINT` status to enemies within `PAINT_RELEASE_RADIUS = 4m`. No cooldown — the player can re-paint every bounce.
+- **Flower** (Gardening) — `scripts/flower.gd`. 1×1 jump pad with 6-petal halo (3×3 visual footprint). Joins group `plant`. `setup(soil_present)` checks `fight_phase.is_soil(cell)` at spawn — when `_on_soil`, `apply_water()` boosts the inner JumpPad's `launch_velocity` from `BASE_LAUNCH = 14` to `WATERED_LAUNCH = 22` for `WATER_BUFF_DURATION = 8s` and recolors petals cyan. Without Soil the flower still works as a vanilla jump pad — placement isn't blocked, just the waterable feature is dormant.
+- **Crock Pot** (Kitchen) — `scripts/crock_pot.gd`. On `player_jumped`, the lid pops every time (visual feedback) but a `Meat` consumable spawns only when `_meat_cooldown_remaining <= 0`. Cooldown is `COOLDOWN_NORMAL = 10s` normally, `COOLDOWN_POWERED = 5s` when in range of a Generator. Joins group `powerable` and exposes `set_powered(value)`.
+
+## Power / Electrify framework
+
+Any modifier that wants to be "Powered" by a Generator (or future electrify source):
+1. Joins group `"powerable"` in its `_ready` / `setup`.
+2. Implements `set_powered(value: bool)` to flip its powered behavior.
+3. Optionally adjust internal stats based on `_powered` flag.
+
+Generator (and any future electrify aura) iterates the `powerable` group every `SCAN_INTERVAL = 0.1s`, distance-checks against `POWER_RADIUS`, and calls `set_powered(true/false)` on changes. Maintains one `ElectricArc` per currently-powered target — a chain of jittered box segments updated each frame.
+
+Cards that are powerable just say "Can be powered" in their description; the keyword tooltip explains what Powered means.
+
+## Soil + plants
+
+`fight_phase` tracks `_soil_cells: Dictionary[Vector2i, bool]`. Public API:
+- `mark_soil(cell)` — Planter Box calls this for every cell it covers.
+- `is_soil(cell)` — Plant cards check this at spawn time.
+- `cell_at_world(world_pos)` — converts world XZ back to grid cell (for entities that spawned at world coords).
+
+Plant entities (currently just Flower) join group `"plant"` and expose `apply_water()`. Sprinkler iterates the group on each pulse. Plant cards CAN be played on non-Soil cells; they just lose their plant-specific behavior (the flower still bounces, just no water buff).
+
+## Food consumables
+
+`scripts/food_consumable.gd` (`class_name FoodConsumable`, `extends Area3D`). Three kinds via `Kind` enum:
+- **MEAT** → `player.apply_meat_buff()` — `FOOD_DAMAGE_MULT = 1.5×` outgoing damage for `FOOD_BUFF_DURATION = 8s`.
+- **VEGGIES** → `player.apply_veggie_buff()` — `FOOD_SPEED_MULT = 1.5×` move speed for 8s.
+- **FRUIT** → `player.apply_fruit_heal()` — instant heal `FRUIT_HEAL_AMOUNT = 25`.
+
+Auto-pickup on player overlap. Walks-toward-player attract within `ATTRACT_RANGE = 8m` (same pattern as `ammo_pickup.gd`). Joins group `"food_consumable"` so Kitchen Island can call `gather_to_player()` on every entity at once (force-attract regardless of distance).
+
+`cook_up(mult)` is a stub for future Cook Up cards — bumps `cooked_mult` which scales the buff potency uniformly. Currently nothing calls it.
+
+Player buff hooks live in `player_controller.gd`: `_damage_buff_mult` (multiplier applied at every damage compute site — rifle / shotgun / melee / grenade / tesla / flame), `_speed_buff_active` (toggle that scales the `speed` export var on activation/expiry). `_tick_food_buffs(delta)` runs each physics frame to decrement remaining and revert.
+
+## Paint surfaces
+
+`scripts/paint_surface.gd` (`class_name PaintSurface`, `extends Area3D`). Persistent floor patch with `LIFETIME = 8s` then a 1s tween fade. Every `TICK_INTERVAL = 0.5s` it iterates overlapping `hostile_enemy` bodies, applies `TICK_DAMAGE = 2`, and refreshes the `PURPLE_PAINT` status on them. The status itself carries the slow (`status_component.speed_mult` honors PURPLE_PAINT alongside Chill — slowest wins), so the slow lingers after the enemy steps out of the puddle until the status drops.
+
+Color is `@export` — currently only Purple is wired. Future paint cards will likely use other colors with different status/effect tables (per the "Paint" keyword: "Effect varies by color").
+
+## Electric arc visual
+
+`scripts/electric_arc.gd` (`class_name ElectricArc`). 6 jittered box segments forming a zigzag chain between two world points, cyan-emissive + alpha-transparent. `update_endpoints(a, b)` recomputes per-frame so the arc visibly crackles. Used by Generator and ready for any future electrify source.
+
 ## Card costs
 
-Each card has a `cost` field in dollars (paid from gold on play). Roughly tiered by rarity, with `_plus` variants $5-$10 cheaper than base (min $15):
+Each card has a `cost` field in dollars (paid from gold on play):
 
-- **Normal** ($15-$25): jump_pad/cover $15-$20, ammo_crate/platform $20, health_pack/explosive_barrel $25
-- **Uncommon** ($30-$40): time_slow_bubble/scarab $30-$35, banner $40
-- **Rare** ($45-$70): grappling_hook $45, decoy/tesla_coil/tesla_rifle/flamethrower $50-$55, enemy_converter $65, black_hole $70
-- **Ultra Rare** ($80-$95): grenade_launcher $80, heal_turret $85, flame_turret $90
+- jump_pad $15, cover $20, platform $20, ammo_crate $20, health_pack $25
+- ammo_crate_plus $15, health_pack_plus $20
+- All school-placeholder upgrades inherit their base cost.
+
+When designed cards land per school, they'll likely tier by rarity ($30-$95 range) similar to the dropped pool.
 
 ## Card upgrades
 
-Every base card has a hand-authored `_plus.tres` linked via `upgraded_path`. Upgrade UI shows the full deck; clicking Upgrade opens a **side-by-side preview modal** (current | → | upgraded) with Confirm/Cancel. `GameState.upgrade_card(base)` swaps the first matching instance in hand. The `is_upgraded` flag is propagated through `queued_modifiers` so spawn handlers branch on it (e.g. tesla_coil chains, grenade dmg/blast, flame turret range/damage).
+Each card's `upgraded_paths: Dictionary[int, String]` maps a target School enum int → upgrade `.tres` path. The upgrade UI iterates the dict and renders one button per entry, school-tinted with the school glyph. Clicking opens a **side-by-side preview modal** (current | → | upgraded) where the title and arrow color match the chosen school. `GameState.upgrade_card(base, target_school)` looks up the path and swaps the first matching instance in hand/draw/discard.
 
-`_plus` variants are uniformly cheaper than their base + numerically stronger (e.g. tesla_coil chains to a 2nd target, grenade_launcher dmg 60→90 + blast 5m→7.5m, scarab 2 friendly bats, flame_turret range 5m→7m + damage 12→18).
+- Basic cards (jump_pad/cover/platform): `upgraded_paths` has 4 entries (one per non-Basic school). The upgrade UI shows 4 buttons.
+- Utility cards (ammo_crate/health_pack): `upgraded_paths` has 1 entry (`BASIC: <…>_plus.tres`) — legacy single-upgrade behavior preserved. The UI shows 1 button.
+- `is_upgraded = true` cards (the +variants and all 12 school placeholders): `upgraded_paths` empty. UI shows a disabled "Already Upgraded" label.
+
+`is_upgraded` is propagated through `queued_modifiers` so spawn handlers can still branch on it (legacy code path; placeholder upgrades currently use the same effect as their base, so the branches are no-ops for the new upgrades — re-introduce per-school numeric tweaks when designing them).
+
+## Card keywords + tooltip system
+
+Cards carry a `keywords: Array[String]` field listing every canonical keyword that appears in their description. The CardView does two things with this list:
+
+1. **Auto-bolds** each keyword inline in the description by wrapping it in `[b][color=ACCENT]…[/color][/b]` (`_format_description`). The description label is now a `RichTextLabel` with `bbcode_enabled = true`. Longest-first replacement order avoids partial matches (e.g. "Cook" inside "Cook Up").
+2. **Shows a hover tooltip** via `KeywordTooltip.show_for(card_view)` listing every known keyword on the card with its description. The tooltip is a singleton `CanvasLayer` that floats next to the hovered card; it auto-positions to the right (or left if it would overflow). Wired to `mouse_entered`/`mouse_exited` on every CardView, so it works in card phase hand, deck viewer, reward phase, shop preview, dev panel — anywhere a card is rendered.
+
+`scripts/keyword_registry.gd` (`class_name KeywordRegistry`) is the single source of truth for the 16 keywords + their descriptions. Cards reference keywords by string; unknown strings are silently skipped by the tooltip (typo guard).
+
+The 16 keywords:
+- **School identity**: Electrify, Powered, Water Source, Paint, Charm, Soil, Plants, Produce, Fruit, Cook Up, Meat, Veggies. ("Charm X" / "Produce X" cards list the keyword as just "Charm" / "Produce"; the X is per-card numeric.)
+- **Status effects** (also rendered as floating icons over enemies): Wet, Shocked, Chill, Frozen.
+
+## Status effects
+
+`scripts/status_effects.gd` (`class_name StatusEffects`) is the registry. Enum: `WET, SHOCKED, CHILL, FROZEN, CHARM, PURPLE_PAINT`. Constants: `DEFAULT_DURATION = 4.0` (4 seconds, refreshed on re-application), `CHILL_SPEED_MULT = 0.5`, `PURPLE_PAINT_SPEED_MULT = 0.6`, `SHOCK_APPLY_DAMAGE = 10`. Per-status `GLYPH`, `COLOR`, `DISPLAY_NAME` dictionaries. `WET_GATED = [SHOCKED, FROZEN]` — those two require the target to already be `Wet` to apply (per design choice A; calling `apply` on a dry enemy silently no-ops). `PERMANENT = [CHARM]` — only Charm doesn't tick down (faction flip is forever). Future paint colors get their own enum entries.
+
+`scripts/status_component.gd` (`class_name StatusComponent`, `extends Node3D`) is the per-enemy component that owns both the active-status state dict and the floating glyph icons above the enemy head. Each enemy adds one as a child in `_ready` at a per-enemy `STATUS_ICON_Y` offset (turret 1.8m, bat 1.0m, crawler 1.3m, boss 4.0m). Public API: `apply(kind)`, `remove(kind)`, `clear_all()`, `has(kind)`, `speed_mult()`, `can_attack()`. The component ticks itself in `_process` and self-removes expired entries.
+
+Each enemy script (turret, bat, crawler, boss_drone) exposes `apply_status(kind)` and `has_status(kind)` as thin pass-throughs, and gates its behaviors:
+- **Movement velocity multiplied by `_status.speed_mult()`** (Frozen = 0, Chill = 0.5; turret has no movement so this scales aim_speed via its `dt`).
+- **Attacks gated by `_status.can_attack()`** — Shocked/Frozen suppress fire/bite/missile-spawn/slam-damage. State machines still tick so the moment a status drops the enemy resumes without queue lag.
+- Wet on its own is inert — it only matters as the gate for Shock/Freeze application.
+
+Status effects from the legacy systems (tesla_coil, time_slow_bubble, banner) still go through their own per-enemy plumbing (`apply_slow`, `apply_banner_buff`); they will migrate to `apply_status` when the school cards are designed. The new framework runs alongside the old.
+
+**Dev hotkeys** (in `fight_phase._unhandled_input`): keys 1/2/3/4 apply Wet/Shock/Chill/Frozen respectively to the nearest hostile to the player. Lets us validate the system before designed cards land. Boss fights fall back to targeting the boss body when no parts are in `hostile_enemy`.
 
 ## Card placement model
 
@@ -223,13 +328,28 @@ Three cards swap the player's primary fire for the duration of one fight. All th
 | `jump_pad.gd` | Player-only (group check; otherwise grounded enemies bounce forever). |
 | `health_pack.gd` | Heal Area3D. |
 | `tracer.gd`, `melee_slash.gd`, `impact_effect.gd`, `damage_number.gd` | Tween-based combat visuals. |
+| `status_effects.gd` | `class_name StatusEffects`. Enum + per-status glyph/color/duration tables + `WET_GATED` + `PERMANENT` arrays. Pure data — no nodes. |
+| `status_component.gd` | `class_name StatusComponent`, `extends Node3D`. Per-enemy component holding the active-status dict + floating glyph icons above the head. `apply / has / speed_mult / can_attack`. |
+| `keyword_registry.gd` | `class_name KeywordRegistry`. 16 canonical keywords + descriptions. |
+| `keyword_tooltip.gd` | `class_name KeywordTooltip`. Singleton helper (static API) that lazily creates a high-layer `CanvasLayer` and floats a keyword tooltip next to the hovered CardView. |
+| `electric_arc.gd` | `class_name ElectricArc`. 6-segment jittered zigzag mesh between two points. `update_endpoints(a, b)` per frame. |
+| `food_consumable.gd` | `class_name FoodConsumable`, `extends Area3D`. Meat/Veggies/Fruit auto-pickup. `gather_to_player()` for Kitchen Island. `cook_up(mult)` stub. |
+| `paint_surface.gd` | `class_name PaintSurface`, `extends Area3D`. 8s floor patch — damage tick + applies PURPLE_PAINT status to overlapping enemies. |
+| `generator.gd` | `class_name Generator`. Construction platform — Electrify aura + arc visuals to nearby `powerable` group members. |
+| `chandelier.gd` | `class_name Chandelier`. Decor platform — Charm 1 nearby + shootable chain (1 HP) drops the body for 80 dmg AoE. |
+| `planter_box.gd` | `class_name PlanterBox`. Gardening platform — marks its cells as Soil via fight_phase.mark_soil. |
+| `kitchen_island.gd` | `class_name KitchenIsland`. Kitchen platform — player land triggers gather of all `food_consumable` entities. |
+| `sprinkler.gd` | `class_name Sprinkler`. Construction jump pad — pulses Wet on enemies + Water on plants every 1.5s. |
+| `paint_can.gd` | `class_name PaintCan`. Decor jump pad — on player jump, spawns a PaintSurface + applies PURPLE_PAINT to nearby enemies. |
+| `flower.gd` | `class_name Flower`. Gardening jump pad — `plant` group, waterable for higher launch when on Soil. |
+| `crock_pot.gd` | `class_name CrockPot`. Kitchen jump pad — produces Meat on player jump (10s cooldown, 5s when Powered). `powerable` group. |
 
 ## Files (scenes & resources)
 
 - `scenes/main.tscn` — root with `PhaseRoot` for swapping. Project main scene.
 - `scenes/card_phase.tscn`, `card.tscn`, `fight_phase.tscn` — phase scenes.
 - `scenes/jump_pad.tscn`, `health_pack.tscn`, `enemy_turret.tscn`, `player.tscn` — preloaded by fight_phase.
-- `resources/cards/*.tres` — 38 cards: 19 base + 19 `_plus`. Starter deck (`STARTING_DECK_PATHS`, 7): jump_pad, cover, platform, 2× ammo_crate, 2× health_pack. Reward pool (`REWARD_CARD_PATHS`) = 19 base cards.
+- `resources/cards/*.tres` — 19 cards total: 5 starters (jump_pad, cover, platform, ammo_crate, health_pack) + 12 placeholder school upgrades (3 basics × 4 schools) + 2 utility +variants (ammo_crate_plus, health_pack_plus). Starter deck (`STARTING_DECK_PATHS`, 7): jump_pad, cover, platform, 2× ammo_crate, 2× health_pack. Reward pool (`REWARD_CARD_PATHS`) = 5 starters + 12 placeholder upgrades.
 - `resources/passives/*.tres` — 9 passives.
 - `resources/rooms/*.tres` — 14 rooms (15×15: square, wide_hall, l_shape, plus_shape, notched, h_room, i_room, rounded, pit_arena, coliseum; 17×17: boss_arena_act1; 20×20: arena_20; 30×12: corridors; 30×30: stadium).
 
@@ -239,6 +359,25 @@ Three cards swap the player's primary fire for the duration of one fight. All th
 - Autoload: `GameState="*res://scripts/game_state.gd"`.
 - Inputs: `move_forward` (W), `move_back` (S), `move_left` (A), `move_right` (D), `jump` (Space), `shoot` (LMB), `shotgun` (RMB), `melee` (V), `dash` (Shift), `grapple` (Q).
 
+## World scale
+
+Fight arenas are **scaled 1.5× horizontally** (originally 3×, then halved). A "1 cell" (the unit RoomShape works in) is **3m × 3m** in world space — `fight_phase.CELL_SIZE = 3.0`. Vertical (`STEP_HEIGHT = 1.2`) was *not* scaled — keeping per-cell height-step diffs at 1.2m means crawler navmesh + step-up still works (`agent_max_climb = 1.25` clears it). Cover walls (8m tall) and platform stack height (3m) likewise stay at their original vertical scale.
+
+What scales 1.5× alongside CELL_SIZE:
+- **All modifier visuals + collision** (jump pad, platform/cover line widths, ammo crate, explosive barrel, time bubble, decoy, tesla coil, heal turret, black hole, banner, flame turret, paint surface, generator, chandelier, planter box, kitchen island, sprinkler, paint can, flower, crock pot, grappling hook anchor, health pack, ammo pickup, food consumable, heal orb).
+- **All AoE radii** (banner, tesla coil, time bubble, decoy aggro, explosive blast, black hole pull, paint release, sprinkler pulse, generator power, chandelier charm/drop, flame cone, grenade blast). The `CardData.aoe_radius()` table mirrors these so the in-card preview matches the in-world effect.
+- **Pickup attract ranges** (ammo + food).
+- **Player movement**: `speed`, `jump_velocity`, `dash_speed`, `melee_range`, `grapple_speed/range/arrive/above_offset`, `knockback_speed`, `walljump_push_speed`, `wallrun_climb/min/check`, `SHOT_RANGE` — all ×1.5.
+- **Enemy sight + projectile speed**: turret/crawler `sight_range` ×1.5 (turret 60→90, crawler 30→45, friendly turret 50→75), `turret_projectile.speed` 65→97.5, `boss_missile.speed` 16→24.
+
+What stays at 1×:
+- **Enemy size, base HP, base damage, attack range, move speed, altitude** — the only enemy stats that scale are sight range + projectile speed (so combat still happens across the bigger arena).
+- **Player size + base damage + gravity + tracer visual thickness**.
+- **Vertical step between cell heights** (`STEP_HEIGHT = 1.2`) — keeps room height steps walkable.
+- **Run map, shop interior** — non-fight scenes are unchanged.
+
+If you add a new fight modifier, **multiply its visual + AoE dimensions by 1.5 from the start** so it matches the rest. New enemies should follow the 1× rule for size/base stats but scale sight + projectile speed if they have them.
+
 ## Gotchas & invariants
 
 ### Combat / behavior
@@ -246,7 +385,7 @@ Three cards swap the player's primary fire for the duration of one fight. All th
 - **Spawn cells aren't excluded from `_is_cell_playable`.** Modifiers can drop on enemy spawns. Intentional.
 - **Turret body only yaws.** Pitch is virtual (`_aim_pitch`) and applied via `_aim_dir()`. Don't reintroduce pitch on the body — visuals were ugly when the whole turret tilted.
 - **`_aim_dir()` is cached once per physics tick** in `_cached_aim_dir`. Refresh it at the top of `_physics_process` before any consumer reads. Adding new readers later in the function is safe; new readers earlier need to refresh themselves.
-- **Crawler navmesh** `agent_max_climb = 1.3` doesn't link 2.4m drops (h=2 → h=0). `_try_drop_step` and `_try_step_up` cover both directions.
+- **Crawler navmesh** `agent_max_climb = 1.25` (snapped to cell_height voxel grid) doesn't link 2.4m drops (h=2 → h=0). `_try_drop_step` and `_try_step_up` cover both directions.
 - **Jump pad is player-only.** Otherwise grounded enemies bounce forever.
 - **Cover walls are 8m tall** (was 2m). `_make_cover` size + `_spawn_one`/`_spawn_line` Y offsets all use 8 / +4. `_surface_top_increment(COVER) = 8.0` so stacking still works.
 
@@ -341,8 +480,13 @@ testcardgameproject/
 │   ├── flame_turret.gd / flame_burst.gd
 │   ├── boss_drone.gd / boss_missile.gd / victory_sequence.gd
 │   ├── tracer.gd / melee_slash.gd / impact_effect.gd / damage_number.gd
+│   ├── status_effects.gd / status_component.gd
+│   ├── keyword_registry.gd / keyword_tooltip.gd
+│   ├── electric_arc.gd / food_consumable.gd / paint_surface.gd
+│   ├── generator.gd / chandelier.gd / planter_box.gd / kitchen_island.gd
+│   ├── sprinkler.gd / paint_can.gd / flower.gd / crock_pot.gd
 └── resources/
-    ├── cards/    (38 .tres: 19 base + 19 _plus upgrades)
+    ├── cards/    (19 .tres: 5 starters + 12 school placeholders + 2 utility _plus)
     ├── passives/ (9 .tres)
     └── rooms/    (14 .tres, including boss_arena_act1)
 ```

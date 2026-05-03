@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"ammo_crate_decor"
+display_name = "Spray Paint"
+description = "Replaces a weapon for the fight. Sprays Paint of your chosen color, marking enemies and surfaces."
+cost = 45
+effect_type = 29
+effect_amount = 1
+rarity = 1
+shape_mode = 0
+cell_count = 1
+school = 2
+keywords = Array[String](["Paint"])
+is_upgraded = true

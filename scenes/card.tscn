@@ -3,39 +3,60 @@
 [ext_resource type="Script" uid="uid://bx5j45q8b1cq6" path="res://scripts/card.gd" id="1_d81rb"]
 
 [node name="Card" type="PanelContainer" unique_id=785554595]
-custom_minimum_size = Vector2(140, 200)
+custom_minimum_size = Vector2(180, 300)
+size_flags_horizontal = 4
+size_flags_vertical = 4
 script = ExtResource("1_d81rb")
 
 [node name="Margin" type="MarginContainer" parent="." unique_id=2135636369]
 layout_mode = 2
-theme_override_constants/margin_left = 8
-theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 8
-theme_override_constants/margin_bottom = 8
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 10
 
 [node name="Body" type="VBoxContainer" parent="Margin" unique_id=145381035]
 layout_mode = 2
-
-[node name="Header" type="HBoxContainer" parent="Margin/Body" unique_id=1126338295]
-layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="CostLabel" type="Label" parent="Margin/Body/Header" unique_id=1523947262]
-custom_minimum_size = Vector2(28, 28)
+[node name="TopRow" type="HBoxContainer" parent="Margin/Body" unique_id=1126338295]
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = "0"
+theme_override_constants/separation = 4
 
-[node name="TitleLabel" type="Label" parent="Margin/Body/Header" unique_id=320871424]
+[node name="CostLabel" type="Label" parent="Margin/Body/TopRow" unique_id=1523947262]
+custom_minimum_size = Vector2(40, 30)
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "$0"
+horizontal_alignment = 0
+vertical_alignment = 1
+
+[node name="SchoolBadge" type="Label" parent="Margin/Body/TopRow" unique_id=1126338296]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 28
+text = "•"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Spacer" type="Control" parent="Margin/Body/TopRow" unique_id=1126338297]
+custom_minimum_size = Vector2(40, 30)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="TitleLabel" type="Label" parent="Margin/Body" unique_id=320871424]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
 text = "Card"
-clip_text = true
-text_overrun_behavior = 3
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 2
+text_overrun_behavior = 0
+clip_text = false
 
 [node name="ArtRect" type="TextureRect" parent="Margin/Body" unique_id=334117777]
-custom_minimum_size = Vector2(0, 80)
+custom_minimum_size = Vector2(0, 64)
 layout_mode = 2
 size_flags_vertical = 3
 expand_mode = 1
@@ -48,14 +69,17 @@ color = Color(0.04, 0.16, 0.36, 1)
 
 [node name="EffectLabel" type="Label" parent="Margin/Body" unique_id=1522134277]
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 14
 text = "Effect"
 horizontal_alignment = 1
+autowrap_mode = 2
+clip_text = false
 
-[node name="DescLabel" type="Label" parent="Margin/Body" unique_id=1426971897]
-custom_minimum_size = Vector2(0, 40)
+[node name="DescLabel" type="RichTextLabel" parent="Margin/Body" unique_id=1426971897]
+custom_minimum_size = Vector2(0, 70)
 layout_mode = 2
-theme_override_font_sizes/font_size = 11
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+theme_override_font_sizes/normal_font_size = 12
 text = "Description"
-horizontal_alignment = 1
-autowrap_mode = 3

@@ -5,7 +5,7 @@ const IMPACT_SCRIPT := preload("res://scripts/impact_effect.gd")
 const TRAIL_COLOR := Color(1.0, 0.25, 0.25)
 
 @export var damage: int = 12
-@export var speed: float = 65.0
+@export var speed: float = 97.5
 @export var max_lifetime: float = 2.5
 
 # Homing: the projectile bends its velocity toward the target each frame at this

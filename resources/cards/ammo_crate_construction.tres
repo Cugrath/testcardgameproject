@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"ammo_crate_construction"
+display_name = "Nail Gun"
+description = "Replaces a weapon for the fight. Heavy projectiles stick into enemies, Shocking them through metal."
+cost = 40
+effect_type = 28
+effect_amount = 1
+rarity = 1
+shape_mode = 0
+cell_count = 1
+school = 1
+keywords = Array[String](["Shocked"])
+is_upgraded = true

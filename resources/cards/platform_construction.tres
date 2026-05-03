@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/card_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"platform_construction"
+display_name = "Generator"
+description = "Walkable platform that Electrifies cards within 2 cells. Powered cards gain a bonus effect."
+cost = 35
+effect_type = 20
+effect_amount = 1
+shape_mode = 1
+cell_count = 2
+school = 1
+keywords = Array[String](["Electrify", "Powered"])
+is_upgraded = true

@@ -4,7 +4,7 @@ extends Area3D
 const ORB_COLOR := Color(0.30, 1.0, 0.50)
 
 @export var heal_amount: int = 25
-@export var seek_speed: float = 14.0
+@export var seek_speed: float = 21.0
 @export var max_lifetime: float = 8.0
 
 var _target: Node3D
@@ -24,13 +24,13 @@ func _ready() -> void:
 func _build_visuals() -> void:
 	var col := CollisionShape3D.new()
 	var shape := SphereShape3D.new()
-	shape.radius = 0.40
+	shape.radius = 0.60
 	col.shape = shape
 	add_child(col)
 	var mesh := MeshInstance3D.new()
 	var sphere := SphereMesh.new()
-	sphere.radius = 0.40
-	sphere.height = 0.80
+	sphere.radius = 0.60
+	sphere.height = 1.20
 	mesh.mesh = sphere
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = ORB_COLOR

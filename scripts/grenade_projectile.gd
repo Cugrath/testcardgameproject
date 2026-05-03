@@ -5,7 +5,7 @@ const IMPACT_SCRIPT := preload("res://scripts/impact_effect.gd")
 const GRENADE_COLOR := Color(0.45, 0.55, 0.30)
 
 @export var damage: int = 60
-@export var blast_radius: float = 5.0
+@export var blast_radius: float = 7.5
 @export var fuse_time: float = 1.6
 # Brief armed delay so we don't detonate on whatever's right at the muzzle
 # (the grenade has a non-zero collider radius and the player capsule's edge

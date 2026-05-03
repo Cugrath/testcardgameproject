@@ -19,6 +19,15 @@ const HEAL_TURRET_SCRIPT := preload("res://scripts/heal_turret.gd")
 const BLACK_HOLE_SCRIPT := preload("res://scripts/black_hole.gd")
 const BANNER_SCRIPT := preload("res://scripts/banner.gd")
 const AMMO_PICKUP_SCRIPT := preload("res://scripts/ammo_pickup.gd")
+# School-upgrade modifier scripts (8 designed cards across 2 base lines).
+const GENERATOR_SCRIPT := preload("res://scripts/generator.gd")
+const CHANDELIER_SCRIPT := preload("res://scripts/chandelier.gd")
+const PLANTER_BOX_SCRIPT := preload("res://scripts/planter_box.gd")
+const KITCHEN_ISLAND_SCRIPT := preload("res://scripts/kitchen_island.gd")
+const SPRINKLER_SCRIPT := preload("res://scripts/sprinkler.gd")
+const PAINT_CAN_SCRIPT := preload("res://scripts/paint_can.gd")
+const FLOWER_SCRIPT := preload("res://scripts/flower.gd")
+const CROCK_POT_SCRIPT := preload("res://scripts/crock_pot.gd")
 # 70% rifle / 30% shotgun on enemy drop.
 const AMMO_PICKUP_SHOTGUN_CHANCE: float = 0.30
 # Per-kind drop chance. Bats are weak so they drop less; turrets/crawlers drop
@@ -28,7 +37,10 @@ const AMMO_DROP_CHANCE_CRAWLER: float = 0.30
 const AMMO_DROP_CHANCE_BAT: float = 0.10
 const AMMO_DROP_CHANCE_BOSS: float = 1.0
 
-const CELL_SIZE: float = 2.0
+const CELL_SIZE: float = 3.0
+# Vertical step intentionally NOT scaled with the 3x world bump — keeps
+# room cell-height changes traversable for crawlers (whose step-up is
+# ~1.4m). Walls + platforms get plenty tall via their own constants.
 const STEP_HEIGHT: float = 1.2
 const WALL_MIN_HEIGHT: float = 25.0
 const WALL_JUMP_MARGIN: float = 20.0
@@ -70,10 +82,37 @@ var _arena_half_z: float = 15.0
 var _ended: bool = false
 var _current_wave_index: int = -1
 var _wave_label: Label
+# Buff HUD below crosshair. One row per buff kind (meat → damage,
+# veggies → speed). Each row holds a small icon Control + ProgressBar +
+# time label. Rows are hidden when their buff isn't active.
+var _buffs_container: VBoxContainer
+var _meat_buff_row: Control
+var _meat_buff_bar: ProgressBar
+var _meat_buff_label: Label
+var _speed_buff_row: Control
+var _speed_buff_bar: ProgressBar
+var _speed_buff_label: Label
 var _turret_cells: Dictionary = {}
 var _flash_tween: Tween
+# Cells marked as Soil by Planter Box modifiers. Plant cards (Flower, …) check
+# this on spawn to decide whether to root + enable Plant features. Stays for
+# the whole fight; cleared on next fight.
+var _soil_cells: Dictionary = {}  # Vector2i -> true
+# Current spawn pass's paint color (set in _spawn_modifiers_for_wave so the
+# per-cell SCATTER spawn path in _spawn_one can read it without an extra
+# param on every match arm).
+var _current_modifier_paint_color: int = CardData.PaintColor.PURPLE
 # Track which enemies are elites for gold rewards.
 var _elite_set: Dictionary = {}  # instance_id -> true
+# Dev hotkeys: 1/2/3/4 apply Wet/Shock/Chill/Frozen to the nearest hostile to
+# the player. Lets us validate the status framework before designed cards
+# arrive. Remove or guard behind a debug flag once schools land.
+const DEV_STATUS_KEYS := {
+	KEY_1: StatusEffects.Kind.WET,
+	KEY_2: StatusEffects.Kind.SHOCKED,
+	KEY_3: StatusEffects.Kind.CHILL,
+	KEY_4: StatusEffects.Kind.FROZEN,
+}
 
 
 func _ready() -> void:
@@ -87,6 +126,43 @@ func _ready() -> void:
 	_spawn_wave(0)
 	if not _has_alive_hostile():
 		await _advance_wave()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	var k: int = (event as InputEventKey).keycode
+	if not DEV_STATUS_KEYS.has(k):
+		return
+	var status_kind: int = DEV_STATUS_KEYS[k]
+	var target := _find_nearest_hostile_to_player()
+	if target == null:
+		return
+	if not target.has_method("apply_status"):
+		return
+	target.apply_status(status_kind)
+
+
+func _find_nearest_hostile_to_player() -> Node3D:
+	if _player == null or not is_instance_valid(_player):
+		return null
+	var origin: Vector3 = _player.global_position
+	var best: Node3D = null
+	var best_d: float = INF
+	for h in get_tree().get_nodes_in_group("hostile_enemy"):
+		if not is_instance_valid(h) or not (h is Node3D):
+			continue
+		if h.has_method("is_dead") and h.is_dead():
+			continue
+		var d: float = origin.distance_to((h as Node3D).global_position)
+		if d < best_d:
+			best_d = d
+			best = h
+	# Boss isn't in hostile_enemy (its parts are) — fall back to the boss body
+	# itself if nothing else exists, so dev keys still work in boss fights.
+	if best == null and _boss != null and is_instance_valid(_boss):
+		best = _boss
+	return best
 
 
 func _build_extra_ui() -> void:
@@ -139,6 +215,144 @@ func _build_extra_ui() -> void:
 	_battle_result_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_battle_result_label.visible = false
 	ui.add_child(_battle_result_label)
+
+	_build_buff_hud()
+
+
+# Two HUD inner classes: BoneMeatIcon (for meat damage buff) and LeafIcon
+# (for veggie speed buff). Each draws a small symbol via Control._draw, so
+# we don't need image assets for placeholder. Hosted as children of the
+# buff rows in _build_buff_hud.
+
+class BoneMeatIcon extends Control:
+	const MEAT_COLOR := Color(0.85, 0.30, 0.30)
+	const BONE_COLOR := Color(0.95, 0.92, 0.82)
+	func _draw() -> void:
+		var c: Vector2 = size * 0.5
+		# Bone — horizontal capsule (line + end nubs).
+		draw_line(c + Vector2(-7, 1), c + Vector2(7, 1), BONE_COLOR, 4.0, true)
+		draw_circle(c + Vector2(-7, 1), 3.5, BONE_COLOR)
+		draw_circle(c + Vector2(7, 1), 3.5, BONE_COLOR)
+		# Meat — rounded sphere on top of the bone.
+		draw_circle(c + Vector2(-1, -3), 6.0, MEAT_COLOR)
+
+
+class LeafIcon extends Control:
+	const LEAF_COLOR := Color(0.45, 0.95, 0.55)
+	const STEM_COLOR := Color(0.35, 0.65, 0.30)
+	func _draw() -> void:
+		var c: Vector2 = size * 0.5
+		# Leaf body — pointed oval built from triangle fan around vertical axis.
+		var leaf := PackedVector2Array()
+		var n: int = 14
+		for i in n + 1:
+			var t: float = float(i) / float(n)
+			var ang: float = t * TAU
+			# Pointed at top + bottom, fattest in middle.
+			var r_y: float = 9.0
+			var r_x: float = 5.5 * sin(t * PI)
+			leaf.append(c + Vector2(sin(ang) * r_x, -cos(ang) * r_y))
+		draw_colored_polygon(leaf, LEAF_COLOR)
+		# Stem vein.
+		draw_line(c + Vector2(0, -8), c + Vector2(0, 8), STEM_COLOR, 1.5, true)
+
+
+# Anchored just below the crosshair, centered horizontally. Each buff row
+# stays hidden until the matching buff timer is non-zero; visibility +
+# bar value + time label all driven from _process via the player's public
+# *_remaining_seconds() getters.
+func _build_buff_hud() -> void:
+	_buffs_container = VBoxContainer.new()
+	_buffs_container.anchor_left = 0.5
+	_buffs_container.anchor_top = 0.5
+	_buffs_container.anchor_right = 0.5
+	_buffs_container.anchor_bottom = 0.5
+	_buffs_container.offset_left = -110
+	_buffs_container.offset_top = 28  # below crosshair
+	_buffs_container.offset_right = 110
+	_buffs_container.offset_bottom = 200
+	_buffs_container.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_buffs_container.add_theme_constant_override("separation", 4)
+	_buffs_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(_buffs_container)
+
+	var meat_row := _make_buff_row(BoneMeatIcon.new(), BlueprintStyle.ACCENT_GOLD)
+	_meat_buff_row = meat_row
+	_meat_buff_bar = meat_row.get_meta("bar")
+	_meat_buff_label = meat_row.get_meta("label")
+	_buffs_container.add_child(meat_row)
+
+	var speed_row := _make_buff_row(LeafIcon.new(), BlueprintStyle.SUCCESS)
+	_speed_buff_row = speed_row
+	_speed_buff_bar = speed_row.get_meta("bar")
+	_speed_buff_label = speed_row.get_meta("label")
+	_buffs_container.add_child(speed_row)
+
+
+# One row of: [icon 22x22] [progress bar (expand)] [time label "5.2s"].
+# Returns the HBox, with `bar` and `label` child refs stashed in metadata
+# so callers can wire updates without re-walking the tree.
+func _make_buff_row(icon: Control, accent: Color) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.visible = false
+	icon.custom_minimum_size = Vector2(22, 22)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(icon)
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(110, 12)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.show_percentage = false
+	bar.max_value = 1.0
+	bar.value = 1.0
+	BlueprintStyle.style_progress_bar(bar, accent)
+	row.add_child(bar)
+	var lbl := Label.new()
+	lbl.custom_minimum_size = Vector2(40, 0)
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_outline_color", BlueprintStyle.OUTLINE_DARK)
+	lbl.add_theme_constant_override("outline_size", 4)
+	lbl.add_theme_color_override("font_color", BlueprintStyle.TEXT)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(lbl)
+	row.set_meta("bar", bar)
+	row.set_meta("label", lbl)
+	return row
+
+
+func _process(_delta: float) -> void:
+	_refresh_buff_hud()
+
+
+# Read the player's buff state and toggle row visibility + update bar/label.
+# Cheap — constant work per frame regardless of buff count.
+func _refresh_buff_hud() -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	if _buffs_container == null:
+		return
+	var max_dur: float = _player.food_buff_max_duration()
+	var meat_left: float = _player.damage_buff_remaining_seconds()
+	if meat_left > 0.0:
+		if not _meat_buff_row.visible:
+			_meat_buff_row.visible = true
+		_meat_buff_bar.max_value = max_dur
+		_meat_buff_bar.value = meat_left
+		_meat_buff_label.text = "%.1fs" % meat_left
+	elif _meat_buff_row.visible:
+		_meat_buff_row.visible = false
+	var speed_left: float = _player.speed_buff_remaining_seconds()
+	if speed_left > 0.0:
+		if not _speed_buff_row.visible:
+			_speed_buff_row.visible = true
+		_speed_buff_bar.max_value = max_dur
+		_speed_buff_bar.value = speed_left
+		_speed_buff_label.text = "%.1fs" % speed_left
+	elif _speed_buff_row.visible:
+		_speed_buff_row.visible = false
 
 
 func _show_battle_result(text: String, color: Color) -> void:
@@ -193,9 +407,9 @@ func _advance_wave() -> void:
 			if GameState.is_boss_fight:
 				base_gold += GameState.GOLD_BOSS_FIGHT_BASE
 			GameState.add_gold(base_gold)
-			GameState.grenade_launcher_active = false  # consumable: 1 fight only
-			GameState.tesla_rifle_active = false
-			GameState.flamethrower_active = false
+			# Consumable: weapon-card overrides last 1 fight only. Wraps both
+			# the legacy (grenade/tesla/flame) flags and the new slot system.
+			GameState.clear_fight_weapons()
 			GameState.save_player_stats(_player)
 			# Full rapture on every win — slow-mo, light pillar, sparkles, ascent.
 			var seq := VICTORY_SEQUENCE_SCRIPT.new() as Node
@@ -216,17 +430,24 @@ func _advance_wave() -> void:
 			return
 
 
-## _process intentionally removed; UI is signal-driven and the damage flash
-## decay runs via a Tween created in _on_player_damaged.
+## _process now drives the buff HUD below the crosshair (icon + duration
+## bar per active food buff). Other UI is still signal-driven and the
+## damage flash decay runs via a Tween created in _on_player_damaged.
 
 
 func _build_arena() -> void:
 	_arena_root = NavigationRegion3D.new()
 	_arena_root.name = "Arena"
 	var nav_mesh := NavigationMesh.new()
-	nav_mesh.agent_radius = 0.4
-	nav_mesh.agent_height = 0.9
-	nav_mesh.agent_max_climb = 1.3
+	# Snap agent_* to multiples of cell_size / cell_height so the navmesh
+	# bake doesn't spam "ceiled to voxel units" warnings every fight start.
+	# Originally 0.4 / 0.9 / 1.3 — got rounded to 0.5 / 1.0 / 1.25 anyway,
+	# now matched explicitly. Crawler still climbs single steps (capsule h=0.9
+	# clears 1.0 height; STEP_UP_MAX=1.4 in enemy_crawler.gd handles taller
+	# manual climbs separately).
+	nav_mesh.agent_radius = 0.5
+	nav_mesh.agent_height = 1.0
+	nav_mesh.agent_max_climb = 1.25
 	nav_mesh.agent_max_slope = 50.0
 	nav_mesh.cell_size = 0.25
 	# Match the navigation map's default cell_height (0.25) so the bake
@@ -529,6 +750,24 @@ func _cell_to_world(cell: Vector2i) -> Vector3:
 	return _cell_xz(cell) + Vector3(0, top_y, 0)
 
 
+# --- Public soil API (called by Planter Box on spawn + Plant cards on spawn) -
+
+func mark_soil(cell: Vector2i) -> void:
+	_soil_cells[cell] = true
+
+
+func is_soil(cell: Vector2i) -> bool:
+	return _soil_cells.has(cell)
+
+
+# Convenience for plant entities that don't carry the cell — checks the cell
+# under a world position. Used by Plant entities that spawned via _cell_to_world.
+func cell_at_world(world_pos: Vector3) -> Vector2i:
+	var cx: int = int((world_pos.x + _arena_half_x) / CELL_SIZE)
+	var cz: int = int((world_pos.z + _arena_half_z) / CELL_SIZE)
+	return Vector2i(cx, cz)
+
+
 func _spawn_player() -> void:
 	_player = PLAYER_SCENE.instantiate()
 	var room: RoomShape = GameState.current_room
@@ -698,6 +937,12 @@ func _spawn_modifiers_for_wave(wave_idx: int) -> void:
 		var effect_type: int = int(mod.get("type", -1))
 		var shape_mode: int = int(mod.get("shape_mode", 0))
 		var is_upgraded: bool = bool(mod.get("is_upgraded", false))
+		# Stash the modifier's paint_color so the SCATTER spawn path
+		# (_spawn_one) can read it for paint cards. Cleaner than threading a
+		# new param through every cell loop.
+		_current_modifier_paint_color = int(mod.get("paint_color", CardData.PaintColor.PURPLE))
+		if _current_modifier_paint_color == CardData.PaintColor.UNSET:
+			_current_modifier_paint_color = CardData.PaintColor.PURPLE
 		var surface_inc: float = _surface_top_increment(effect_type)
 		if shape_mode == CardData.ShapeMode.LINE and cells.size() > 1:
 			var max_offset: float = 0.0
@@ -733,6 +978,12 @@ func _surface_top_increment(effect_type: int) -> float:
 			return 3.2  # 3.0 center + 0.2 half-thickness
 		CardData.EffectType.COVER:
 			return 8.0  # 4.0 center + 4.0 half-height
+		# Platform-derived school upgrades — same stack height as PLATFORM so
+		# wave-2 covers stack on top of them naturally. Generator ISN'T in this
+		# set anymore — it's ground-mounted (DBD/L4D2 style chunky generator
+		# bolted to the floor) so it doesn't push subsequent stacks up.
+		CardData.EffectType.PLANTER_BOX, CardData.EffectType.KITCHEN_ISLAND:
+			return 3.2
 	return 0.0
 
 
@@ -762,6 +1013,41 @@ func _spawn_line(effect_type: int, cells: Array, stack_y: float = 0.0) -> void:
 			p.position = center + Vector3(0, 3.0, 0)
 			p.rotation.y = rot_y
 			modifiers_root.add_child(p)
+		# Platform-derived school upgrades. Each script self-builds its
+		# visuals + behaviors via setup(span). Position is the LINE center.
+		CardData.EffectType.GENERATOR:
+			# Ground-mounted: the generator's own platform is its base, so
+			# fight_phase places it at the line center on the floor, not
+			# elevated like Platform. The script handles its own +Y for the
+			# platform top + body.
+			var g := Node3D.new()
+			g.set_script(GENERATOR_SCRIPT)
+			modifiers_root.add_child(g)
+			g.global_position = center
+			g.rotation.y = rot_y
+			(g as Generator).setup(span)
+		CardData.EffectType.PLANTER_BOX:
+			var pb := Node3D.new()
+			pb.set_script(PLANTER_BOX_SCRIPT)
+			modifiers_root.add_child(pb)
+			pb.global_position = center + Vector3(0, 3.0, 0)
+			pb.rotation.y = rot_y
+			(pb as PlanterBox).setup(span, cells)
+		CardData.EffectType.KITCHEN_ISLAND:
+			var ki := Node3D.new()
+			ki.set_script(KITCHEN_ISLAND_SCRIPT)
+			modifiers_root.add_child(ki)
+			ki.global_position = center + Vector3(0, 3.0, 0)
+			ki.rotation.y = rot_y
+			(ki as KitchenIsland).setup(span)
+		CardData.EffectType.CHANDELIER:
+			# Hangs from above the line center — no walkable platform under it.
+			var ch := Node3D.new()
+			ch.set_script(CHANDELIER_SCRIPT)
+			modifiers_root.add_child(ch)
+			ch.global_position = center
+			ch.rotation.y = rot_y
+			(ch as Chandelier).setup()
 
 
 func _spawn_one(effect_type: int, pos: Vector3, is_upgraded: bool = false) -> void:
@@ -876,14 +1162,50 @@ func _spawn_one(effect_type: int, pos: Vector3, is_upgraded: bool = false) -> vo
 				var jitter := Vector3(randf_range(-0.5, 0.5), 0, randf_range(-0.5, 0.5))
 				scarab_bat.position = pos + Vector3(0, 4.0, 0) + jitter
 				spawn_root.add_child(scarab_bat)
+		# School-upgrade jump pad variants (SCATTER cell_count=1). Each script
+		# self-builds visuals + child JumpPad + per-school behaviors via setup().
+		CardData.EffectType.SPRINKLER:
+			var spr := Node3D.new()
+			spr.set_script(SPRINKLER_SCRIPT)
+			modifiers_root.add_child(spr)
+			spr.global_position = pos
+			(spr as Sprinkler).setup()
+		CardData.EffectType.PAINT_CAN:
+			var pc := Node3D.new()
+			pc.set_script(PAINT_CAN_SCRIPT)
+			modifiers_root.add_child(pc)
+			pc.global_position = pos
+			# Pass the source card's chosen paint color through. Paint Can
+			# uses _paint_color to tint its band + spawned surfaces.
+			(pc as PaintCan).setup(_current_modifier_paint_color)
+		CardData.EffectType.FLOWER:
+			var fl := Node3D.new()
+			fl.set_script(FLOWER_SCRIPT)
+			modifiers_root.add_child(fl)
+			fl.global_position = pos
+			# Plant requires Soil for the watered-buff feature; without it the
+			# flower still works as a vanilla jump pad (no waterable bonus).
+			var cell: Vector2i = cell_at_world(pos)
+			(fl as Flower).setup(is_soil(cell))
+		CardData.EffectType.CROCK_POT:
+			var cp := Node3D.new()
+			cp.set_script(CROCK_POT_SCRIPT)
+			modifiers_root.add_child(cp)
+			cp.global_position = pos
+			(cp as CrockPot).setup()
 
 
 func _make_platform() -> StaticBody3D:
-	return _make_static_box(Vector3(3, 0.4, 3), Color(0.6, 0.6, 0.65))
+	# Single-cell platform fill (rare path — PLATFORM cards spawn LINE 2-cell
+	# via _spawn_line). Sized to fully cover one CELL_SIZE × CELL_SIZE cell.
+	return _make_static_box(Vector3(CELL_SIZE, 0.4, CELL_SIZE), Color(0.6, 0.6, 0.65))
 
 
 func _make_cover() -> StaticBody3D:
-	return _make_static_box(Vector3(2.5, 8, 0.4), Color(0.5, 0.3, 0.1))
+	# Single-cell cover fallback. Width spans the cell on the long axis,
+	# 0.4m thick on the short axis. Wall height kept at 8m (vertical scale
+	# unchanged — see CELL_SIZE comment in fight_phase header).
+	return _make_static_box(Vector3(CELL_SIZE - 0.5, 8, 0.4), Color(0.5, 0.3, 0.1))
 
 
 func _make_static_box(size: Vector3, color: Color) -> StaticBody3D:
@@ -933,25 +1255,52 @@ func _update_enemy_count_label() -> void:
 func _update_ammo_ui() -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
+	# Each slot can hold a default weapon (Rifle/Shotgun) or one of the four
+	# weapon-card overrides. The HUD pulls the right pool depending on which
+	# override is active so the player always sees their current ammo, name,
+	# and capacity. _slot_ammo_view returns a {name, cur, max} dict.
+	var rifle_view: Dictionary = _slot_ammo_view(GameState.WEAPON_SLOT_RIFLE)
 	if rifle_bar != null:
-		rifle_bar.max_value = _player.max_rifle_ammo
-		rifle_bar.value = _player.rifle_ammo
+		rifle_bar.max_value = max(int(rifle_view["max"]), 1)
+		rifle_bar.value = int(rifle_view["cur"])
 	if rifle_label != null:
-		rifle_label.text = "Rifle  %d / %d" % [_player.rifle_ammo, _player.max_rifle_ammo]
+		rifle_label.text = "%s  %d / %d" % [rifle_view["name"], int(rifle_view["cur"]), int(rifle_view["max"])]
+	var shotgun_view: Dictionary = _slot_ammo_view(GameState.WEAPON_SLOT_SHOTGUN)
 	if shotgun_bar != null:
-		shotgun_bar.max_value = _player.max_shotgun_ammo
-		shotgun_bar.value = _player.shotgun_ammo
+		shotgun_bar.max_value = max(int(shotgun_view["max"]), 1)
+		shotgun_bar.value = int(shotgun_view["cur"])
 	if shotgun_label != null:
-		shotgun_label.text = "Shotgun  %d / %d" % [_player.shotgun_ammo, _player.max_shotgun_ammo]
+		shotgun_label.text = "%s  %d / %d" % [shotgun_view["name"], int(shotgun_view["cur"]), int(shotgun_view["max"])]
+
+
+# Resolve which weapon currently occupies `slot` and return its ammo display
+# data. Centralizes the "is this the default rifle/shotgun or a swap weapon"
+# logic so the HUD code stays compact and new weapon kinds only require a
+# match arm here.
+func _slot_ammo_view(slot: int) -> Dictionary:
+	var override: int = GameState.rifle_slot_override if slot == GameState.WEAPON_SLOT_RIFLE else GameState.shotgun_slot_override
+	match override:
+		CardData.EffectType.NAIL_GUN:
+			return {"name": "Nail Gun", "cur": GameState.nail_gun_ammo, "max": GameState.NAIL_GUN_MAX_AMMO}
+		CardData.EffectType.SPRAY_PAINT:
+			return {"name": "Spray Paint", "cur": GameState.spray_paint_ammo, "max": GameState.SPRAY_PAINT_MAX_AMMO}
+		CardData.EffectType.WATERING_CAN:
+			return {"name": "Watering Can", "cur": GameState.watering_can_ammo, "max": GameState.WATERING_CAN_MAX_AMMO}
+		CardData.EffectType.BLOW_TORCH:
+			return {"name": "Blow Torch", "cur": GameState.blow_torch_ammo, "max": GameState.BLOW_TORCH_MAX_AMMO}
+	# Default: rifle or shotgun pool from the player.
+	if slot == GameState.WEAPON_SLOT_RIFLE:
+		return {"name": "Rifle", "cur": _player.rifle_ammo, "max": _player.max_rifle_ammo}
+	return {"name": "Shotgun", "cur": _player.shotgun_ammo, "max": _player.max_shotgun_ammo}
 
 
 func _on_player_died() -> void:
 	if _ended:
 		return
 	_ended = true
-	GameState.grenade_launcher_active = false
-	GameState.tesla_rifle_active = false
-	GameState.flamethrower_active = false
+	# Same weapon-clear path as the win branch — keeps loss/win symmetric so
+	# new weapon flags only need to be cleared in one place.
+	GameState.clear_fight_weapons()
 	GameState.save_player_stats(_player)
 	_show_battle_result("RUN FAILED", Color(1, 0.4, 0.4))
 	await get_tree().create_timer(2.0).timeout
@@ -960,14 +1309,18 @@ func _on_player_died() -> void:
 
 func _on_hostile_died(kind: String, who: Node) -> void:
 	# Gold reward — bosses use their own constant; enemies in elite fights add
-	# the elite bonus.
+	# the elite bonus. Gold-painted enemies pay double on death (Gold Paint
+	# mechanic).
 	var elite: bool = false
 	if who != null:
 		elite = _elite_set.has(who.get_instance_id())
 	var gold_kind: String = kind
 	if GameState.is_boss_fight:
 		gold_kind = "boss"
-	GameState.add_gold(GameState.gold_for_enemy(gold_kind, elite))
+	var reward: int = GameState.gold_for_enemy(gold_kind, elite)
+	if who != null and is_instance_valid(who) and who.has_method("has_status") and who.has_status(StatusEffects.Kind.GOLD_PAINT):
+		reward *= 2
+	GameState.add_gold(reward)
 	_maybe_drop_ammo_pickup(who, kind)
 	_update_enemy_count_label()
 	if _ended:

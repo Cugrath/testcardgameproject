@@ -11,7 +11,7 @@ const HOMING_TURN_RATE_RAD: float = 2.6
 const HOMING_TARGET_HEAD_OFFSET: float = 1.0  # fallback if target lacks aim_height
 
 @export var damage: int = 8
-@export var speed: float = 16.0
+@export var speed: float = 24.0
 @export var max_lifetime: float = 4.5
 
 var velocity: Vector3 = Vector3.ZERO

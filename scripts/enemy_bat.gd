@@ -27,6 +27,8 @@ const TARGET_UPDATE_INTERVAL: float = 0.15
 # Sticky aggro on the friendly that last hit us. Hostile bats lock on until
 # that ally dies, then revert to default targeting.
 var _aggro_target: Node3D = null
+var _status: StatusComponent
+const STATUS_ICON_Y: float = 1.0
 
 
 func _ready() -> void:
@@ -37,6 +39,35 @@ func _ready() -> void:
 	_build_visuals()
 	if is_friendly:
 		_apply_friendly_visuals()
+	_status = StatusComponent.new()
+	_status.position = Vector3(0, STATUS_ICON_Y, 0)
+	_status.status_applied.connect(_on_status_applied)
+	_status.status_tick.connect(_on_status_tick)
+	add_child(_status)
+
+
+func apply_status(kind: int) -> bool:
+	if _status == null:
+		return false
+	return _status.apply(kind)
+
+
+func has_status(kind: int) -> bool:
+	return _status != null and _status.has(kind)
+
+
+func _on_status_applied(kind: int) -> void:
+	if _dead:
+		return
+	var dmg: int = StatusEffects.apply_damage_for(kind)
+	if dmg > 0:
+		take_damage(dmg)
+
+
+func _on_status_tick(_kind: int, dmg: int) -> void:
+	if _dead or dmg <= 0:
+		return
+	take_damage(dmg)
 
 
 func apply_act_tint(tint: Color) -> void:
@@ -157,7 +188,11 @@ func _physics_process(delta: float) -> void:
 		return
 	var actual_target: Vector3 = _target.global_position
 	var actual_dist := global_position.distance_to(actual_target)
-	if _attack_cooldown <= 0.0 and actual_dist <= contact_radius:
+	# Shocked / Frozen suppress contact damage. Bats can still drift toward the
+	# player visually (movement is gated separately via status_mult below), but
+	# the bite swing doesn't connect.
+	var can_attack: bool = _status == null or _status.can_attack()
+	if can_attack and _attack_cooldown <= 0.0 and actual_dist <= contact_radius:
 		_attack()
 
 	var move_target: Vector3
@@ -187,7 +222,9 @@ func _physics_process(delta: float) -> void:
 	if horiz_sq > 0.0001:
 		look_at(move_target, Vector3.UP)
 	var slow_factor: float = 0.25 if _slow_count > 0 else 1.0
-	velocity = diff / dist * speed * slow_factor
+	# Status: Frozen → 0 (full stop), Chill → 0.5x. Stacks with time-bubble slow.
+	var status_mult: float = _status.speed_mult() if _status != null else 1.0
+	velocity = diff / dist * speed * slow_factor * status_mult
 	move_and_slide()
 
 
